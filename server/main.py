@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import config_store, dsh, plugins, power
+from . import config_store, dsh, plugins, power, updater
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -252,6 +253,21 @@ def make_qr(text: str, password: str | None = None):
     buf = io.BytesIO()
     img.save(buf)
     return Response(content=buf.getvalue(), media_type="image/svg+xml")
+
+
+# ---------- 版本与在线更新（V0.0.5） ----------
+@app.get("/api/version")
+def version_check(password: str | None = None):
+    check_auth(password)
+    return updater.check_remote()
+
+
+@app.post("/api/update")
+def do_update(password: str | None = None):
+    check_auth(password)
+    threading.Thread(target=updater.perform_update,
+                     args=(lambda p: hub.broadcast_sync(p),), daemon=True).start()
+    return {"ok": True, "message": "更新已开始，进度通过 WebSocket 推送"}
 
 
 # ---------- 插件 / Skills 一键分发（V0.04） ----------

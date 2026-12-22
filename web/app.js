@@ -39,6 +39,7 @@ function connect() {
       const i = state.tasks.findIndex(t => t.id === msg.task.id);
       if (i >= 0) state.tasks[i] = msg.task; else state.tasks.push(msg.task);
     }
+    else if (msg.type === 'update') { onUpdateEvent(msg); }
     render();
   };
 }
@@ -385,3 +386,45 @@ connect();
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
+
+// ---------- 版本号与在线更新（V0.0.5） ----------
+function showVer(v) {
+  const el = document.getElementById('verBadge');
+  if (el && v) el.textContent = v;
+}
+
+async function checkVersion() {
+  try {
+    const r = await fetch(`/api/version${P()}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    showVer(d.current);
+    if (d.update_available && d.latest) {
+      document.getElementById('updVer').textContent = d.latest;
+      document.getElementById('updBanner').hidden = false;
+    }
+  } catch (e) { /* 离线时静默 */ }
+}
+
+async function startUpdate() {
+  const banner = document.getElementById('updBanner');
+  const box = document.getElementById('updProgress');
+  banner.hidden = true; box.hidden = false;
+  try { await fetch(`/api/update${P()}`, { method: 'POST' }); } catch (e) {
+    document.getElementById('updText').textContent = '更新请求失败';
+  }
+}
+
+function onUpdateEvent(d) {
+  const fill = document.getElementById('updFill');
+  const text = document.getElementById('updText');
+  if (fill) fill.style.width = d.percent + '%';
+  if (text) text.textContent = d.message + ' ' + d.percent + '%';
+  if (d.status === 'done') {
+    setTimeout(() => { location.reload(); }, 1500);
+  } else if (d.status === 'failed') {
+    setTimeout(() => { document.getElementById('updProgress').hidden = true; }, 3000);
+  }
+}
+
+checkVersion();

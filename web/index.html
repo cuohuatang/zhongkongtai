@@ -11,7 +11,9 @@
 </head>
 <body>
 <header>
-  <div class="brand">⚡ 智能体中控台 <span class="ver">V0.01</span></div>
+  <div class="brand">⚡ 智能体中控台 <span class="ver" id="verBadge">—</span></div>
+  <div class="upd-banner" id="updBanner" onclick="startUpdate()" hidden>🔄 有新版本 <b id="updVer"></b> · 点击在线更新</div>
+  <div class="upd-progress" id="updProgress" hidden><div class="upd-bar"><div class="upd-fill" id="updFill"></div></div><div class="upd-text" id="updText">0%</div></div>
   <nav class="viewtabs" id="viewtabs">
     <button class="vt active" data-view="wall" onclick="switchView('wall')">🖥 桌面墙</button>
     <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>

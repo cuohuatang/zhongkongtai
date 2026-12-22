@@ -21,6 +21,19 @@ BUILTIN: list[dict[str, Any]] = [
         "hint": "下载 crossdesk-mcp-<平台>.tgz 后把 {path} 换成绝对路径",
     },
     {
+        "key": "rustdesk",
+        "name": "RustDesk 远控·兜底备选",
+        "kind": "tool",
+        "desc": "开源远控兜底方案：CrossDesk 异常时的人工兜底通道，生态成熟",
+        "install_os": {
+            "windows": "powershell -NoProfile -Command \"[Net.ServicePointManager]::SecurityProtocol='Tls12'; $r=Invoke-RestMethod 'https://api.github.com/repos/rustdesk/rustdesk/releases/latest'; $a=$r.assets|Where-Object{$_.name -like 'rustdesk*-x86_64.exe'}|Select-Object -First 1; Invoke-WebRequest $a.browser_download_url -OutFile $env:TEMP\\rustdesk-setup.exe; Start-Process $env:TEMP\\rustdesk-setup.exe --silent-install -Wait; Remove-Item $env:TEMP\\rustdesk-setup.exe\"",
+            "linux": "V=$(curl -s https://api.github.com/repos/rustdesk/rustdesk/releases/latest | grep -oE '\"tag_name\": *\"[^\"]+\"' | cut -d'\"' -f4); curl -fL \"https://github.com/rustdesk/rustdesk/releases/download/$V/rustdesk-$V-x86_64.deb\" -o /tmp/rustdesk.deb && dpkg -i /tmp/rustdesk.deb || apt-get install -f -y",
+            "ubuntu": "V=$(curl -s https://api.github.com/repos/rustdesk/rustdesk/releases/latest | grep -oE '\"tag_name\": *\"[^\"]+\"' | cut -d'\"' -f4); curl -fL \"https://github.com/rustdesk/rustdesk/releases/download/$V/rustdesk-$V-x86_64.deb\" -o /tmp/rustdesk.deb && dpkg -i /tmp/rustdesk.deb || apt-get install -f -y",
+        },
+        "install": "echo 'Linux 请用 install_os 中对应发行版命令（deb/AppImage）'",
+        "hint": "备选兜底：主力用 CrossDesk，本插件仅在需要人工接管/应急时安装；版本号以官方 latest 实际发布为准",
+    },
+    {
         "key": "dsh-cua",
         "name": "DSH Computer Use（本机桌面）",
         "kind": "mcp",
@@ -29,8 +42,21 @@ BUILTIN: list[dict[str, Any]] = [
         "hint": "内置插件，通常在 DSH 面板开启；MCP 方式用 --profile cua-mcp",
     },
     {
+        "key": "opensky",
+        "name": "OpenSky 驾驶员·备选（语音+看屏+自动操作）",
+        "kind": "agent",
+        "desc": "开源桌面驾驶员（MIT）：看屏、点击、输入，支持 OpenAI/Claude/Gemini/DeepSeek/本地 Ollama，内置 MCP 服务与审批日志",
+        "install_os": {
+            "windows": "powershell -NoProfile -Command \"[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest 'https://github.com/Abhishek764/opensky/releases/latest/download/OpenSkySetup.exe' -OutFile $env:TEMP\\opensky-setup.exe; Start-Process $env:TEMP\\opensky-setup.exe -Wait; Remove-Item $env:TEMP\\opensky-setup.exe\"",
+            "linux": "git clone --depth 1 https://github.com/Abhishek764/opensky.git ~/.opensky-src && cd ~/.opensky-src && python3 -m venv .venv && .venv/bin/pip install -e . && echo 'OpenSky 已安装：~/.opensky-src/.venv/bin/opensky'",
+            "ubuntu": "git clone --depth 1 https://github.com/Abhishek764/opensky.git ~/.opensky-src && cd ~/.opensky-src && python3 -m venv .venv && .venv/bin/pip install -e . && echo 'OpenSky 已安装：~/.opensky-src/.venv/bin/opensky'",
+        },
+        "install": "git clone --depth 1 https://github.com/Abhishek764/opensky.git ~/.opensky-src && cd ~/.opensky-src && python3 -m venv .venv && .venv/bin/pip install -e .",
+        "hint": "自动按设备系统安装（Win=官方 Setup，Linux=源码装 CLI）；装完需在各设备配置模型 Key；Linux X11 下已完整测试",
+    },
+    {
         "key": "freefall",
-        "name": "Freefall 驾驶员（语音+看屏+自动操作）",
+        "name": "Freefall 驾驶员·主力（语音+看屏+自动操作）",
         "kind": "agent",
         "desc": "开源桌面驾驶员（MIT）：说话/文字指令 → 看屏幕 → 自动点击输入滚动；支持 DeepSeek/OpenAI/本地 Ollama，自带 MCP 服务",
         "install_os": {

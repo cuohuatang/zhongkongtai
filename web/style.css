@@ -198,3 +198,12 @@ footer{border-top:1px solid var(--line);padding-top:18px;color:var(--fg3);font-s
 .plugin-item input{flex:1;min-width:100px}
 .plugin-item .deploy{background:linear-gradient(90deg,var(--teal),var(--violet));border:none;color:#08101f;
   font-weight:700;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:11px;white-space:nowrap}
+
+/* ---------- 版本与在线更新（V0.0.5） ---------- */
+.upd-banner{display:inline-flex;align-items:center;gap:6px;margin-left:12px;padding:5px 12px;border-radius:999px;
+  background:rgba(255,138,148,.14);color:#ff8a94;font-size:12px;cursor:pointer;border:1px solid rgba(255,138,148,.3)}
+.upd-banner:hover{background:rgba(255,138,148,.25)}
+.upd-progress{display:flex;align-items:center;gap:8px;margin-left:12px;min-width:200px}
+.upd-bar{flex:1;height:6px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+.upd-fill{height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,var(--teal),var(--violet));transition:width .5s}
+.upd-text{font-size:11px;color:var(--mut);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
