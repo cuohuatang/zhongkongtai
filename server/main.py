@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import config_store, dsh, power
+from . import config_store, dsh, plugins, power
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -254,8 +254,60 @@ def make_qr(text: str, password: str | None = None):
     return Response(content=buf.getvalue(), media_type="image/svg+xml")
 
 
-# ---------- 静态页面 ----------
+# ---------- 插件 / Skills 一键分发（V0.04） ----------
+@app.get("/api/plugins")
+def list_plugins(password: str | None = None):
+    check_auth(password)
+    return {"plugins": plugins.catalog()}
+
+
+@app.post("/api/plugins/deploy")
+def deploy_plugin(payload: dict, password: str | None = None):
+    """把某个插件的安装命令下发到所有在线设备（复用 Agent 任务通道）。"""
+    check_auth(password)
+    key = str(payload.get("key", ""))
+    path = str(payload.get("path", ""))
+    device_ids = payload.get("devices")
+    if not isinstance(device_ids, list) or not device_ids:
+        device_ids = list(hub.devices.keys())
+
+    plugin = next((p for p in plugins.catalog() if p.get("key") == key), None)
+    if not plugin:
+        raise HTTPException(404, "插件不存在")
+
+    command = plugins.install_command(plugin, path)
+    if not command or "无需安装" in command:
+        raise HTTPException(400, "该插件无需下发安装命令")
+
+    made = []
+    for dev_id in device_ids:
+        if dev_id not in hub.devices:
+            continue
+        task = hub.create_task(TaskCreate(
+            device_id=dev_id,
+            title=f"安装插件：{plugin.get('name', key)}",
+            command=command,
+            via="agent",
+            require_approval=False,  # 安装是用户主动点的一键操作，免二次审批
+        ))
+        hub.approve_task(task.id)     # 免审批直接放行，Agent 可立即领取
+        made.append(task.id)
+
+    return {"ok": True, "command": command, "task_ids": made, "count": len(made)}
+
+
+# ---------- 静态页面 / PWA ----------
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(WEB_DIR / "sw.js", media_type="application/javascript")
 
 
 @app.get("/")

@@ -186,6 +186,38 @@ function render() {
     </div>`).join('') || '<p style="color:var(--fg3)">暂无任务。</p>';
 }
 
+/* ---------- 语音入口（V0.04，浏览器原生 Web Speech API） ---------- */
+let recognition = null;
+let voiceOn = false;
+
+function toggleVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert('当前浏览器不支持语音识别，请用 Chrome 或 Edge'); return; }
+  if (voiceOn) { stopVoice(); return; }
+  recognition = new SR();
+  recognition.lang = 'zh-CN';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  const btn = document.getElementById('micBtn');
+  recognition.onstart = () => { voiceOn = true; btn.classList.add('listening'); btn.textContent = '🎤 聆听中…'; };
+  recognition.onresult = (e) => {
+    let txt = '';
+    for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+    document.getElementById('taskTitle').value = txt;
+    document.getElementById('taskTitle').focus();
+  };
+  recognition.onerror = (e) => { alert('语音识别失败：' + e.error); stopVoice(); };
+  recognition.onend = () => { stopVoice(); };
+  try { recognition.start(); } catch (err) { alert('启动语音失败：' + err); }
+}
+
+function stopVoice() {
+  voiceOn = false;
+  if (recognition) { try { recognition.stop(); } catch (e) {} recognition = null; }
+  const btn = document.getElementById('micBtn');
+  if (btn) { btn.classList.remove('listening'); btn.textContent = '🎤 语音'; }
+}
+
 /* ---------- 设置抽屉（V0.03） ---------- */
 let cfgCache = null;
 
@@ -235,6 +267,51 @@ function renderSettings() {
   document.getElementById('cfgDshKeyHint').textContent = d.api_key_configured ? '✓ 已配置（留空不改）' : '未配置';
   document.getElementById('cfgDshModel').value = d.model || '';
   document.getElementById('cfgPassword').value = '';
+  loadPlugins();
+}
+
+async function loadPlugins() {
+  const box = document.getElementById('pluginList');
+  try {
+    const r = await fetch(`/api/plugins${P()}`);
+    if (!r.ok) { box.innerHTML = '<p class="cfg-tip">插件清单加载失败</p>'; return; }
+    const data = await r.json();
+    box.innerHTML = data.plugins.map(pl => `
+      <div class="cfg-item plugin-item">
+        <div class="row1">
+          <span class="pname">${escapeHtml(pl.name)}</span>
+          <span class="kind ${pl.kind === 'skill' ? 'skill' : ''}">${pl.kind === 'skill' ? 'Skill' : 'MCP'}</span>
+        </div>
+        <div class="pdesc">${escapeHtml(pl.desc)}</div>
+        <div class="prow">
+          <input type="text" data-path="${escapeAttr(pl.key)}" placeholder="${escapeAttr(pl.hint || '包路径（可选）')}">
+          <button class="deploy" data-deploy="${escapeAttr(pl.key)}" onclick="deployPlugin(this)">装到所有设备</button>
+        </div>
+      </div>`).join('');
+  } catch (e) {
+    box.innerHTML = '<p class="cfg-tip">插件清单加载失败：' + escapeHtml(e) + '</p>';
+  }
+}
+
+async function deployPlugin(btn) {
+  const key = btn.dataset.deploy;
+  const input = document.querySelector(`[data-path="${CSS.escape ? CSS.escape(key) : key}"]`);
+  const path = input ? input.value.trim() : '';
+  btn.disabled = true; btn.textContent = '下发中…';
+  const msg = document.getElementById('saveMsg');
+  try {
+    const r = await fetch(`/api/plugins/deploy${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, path }),
+    });
+    const d = await r.json();
+    if (!r.ok) { msg.textContent = d.detail || '下发失败'; }
+    else { msg.textContent = `✓ 已下发到 ${d.count} 台设备，Agent 领取后自动安装`; }
+  } catch (e) {
+    msg.textContent = '下发失败：' + e;
+  } finally {
+    btn.disabled = false; btn.textContent = '装到所有设备';
+  }
 }
 
 function loadQr() {
@@ -242,7 +319,9 @@ function loadQr() {
   const url = location.origin + location.pathname;
   document.getElementById('qrUrl').textContent = url;
   const box = document.getElementById('qrBox');
-  const src = `/api/qr?text=${encodeURIComponent(url)}${P()}`;
+  // /api/qr 已有 ?text= 参数，口令必须用 & 拼接，不能直接用 P()（它带 ? 前缀）
+  const passParam = password ? `&password=${encodeURIComponent(password)}` : '';
+  const src = `/api/qr?text=${encodeURIComponent(url)}${passParam}`;
   const img = new Image();
   img.onload = () => { box.innerHTML = ''; box.appendChild(img); };
   img.onerror = () => { box.textContent = '口令错误，请重新输入'; };
@@ -301,3 +380,8 @@ const initialHash = location.hash;                          // 先记住，switc
 switchView(initialHash === '#deck' ? 'deck' : 'wall');       // 支持 #deck / #wall 直达视图
 if (initialHash === '#settings') openSettings();             // 支持 #settings 直达设置
 connect();
+
+// 手机 PWA：注册 Service Worker（离线也能打开外壳）
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

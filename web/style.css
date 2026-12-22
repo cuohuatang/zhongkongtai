@@ -180,3 +180,21 @@ footer{border-top:1px solid var(--line);padding-top:18px;color:var(--fg3);font-s
 .drawer-foot{display:flex;align-items:center;gap:12px;padding:18px 0 4px}
 .save-msg{font-size:12px;color:var(--green)}
 @media(max-width:640px){.qr-row{flex-direction:column}.qr-box{margin:0 auto}}
+
+/* ---------- 语音 + 插件管理（V0.04） ---------- */
+.mic{background:transparent;border:1px solid var(--line);color:var(--fg2);border-radius:8px;
+  padding:6px 12px;cursor:pointer;font-size:12px;font-family:inherit}
+.mic:hover{color:#fff;border-color:rgba(79,209,197,.5)}
+.mic.listening{background:rgba(255,138,148,.14);border-color:rgba(255,138,148,.5);
+  color:var(--red);animation:micpulse 1s infinite}
+@keyframes micpulse{0%,100%{box-shadow:0 0 0 0 rgba(255,138,148,.4)}50%{box-shadow:0 0 0 6px rgba(255,138,148,0)}}
+.plugin-item{flex-direction:column;align-items:stretch;gap:6px}
+.plugin-item .row1{display:flex;align-items:center;gap:8px}
+.plugin-item .pname{font-weight:700;font-size:12.5px}
+.plugin-item .kind{font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(110,168,254,.14);color:var(--blue)}
+.plugin-item .kind.skill{background:rgba(182,155,255,.14);color:var(--violet)}
+.plugin-item .pdesc{font-size:11px;color:var(--fg3);line-height:1.6}
+.plugin-item .prow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.plugin-item input{flex:1;min-width:100px}
+.plugin-item .deploy{background:linear-gradient(90deg,var(--teal),var(--violet));border:none;color:#08101f;
+  font-weight:700;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:11px;white-space:nowrap}

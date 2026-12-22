@@ -3,7 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>智能体中控台 · V0.01</title>
+<title>智能体中控台 · V0.04</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#4fd1c5">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -14,6 +17,7 @@
     <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>
   </nav>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
+  <button class="mic" id="micBtn" onclick="toggleVoice()" title="按住或点击说话">🎤 语音</button>
   <button class="pw" id="setBtn" onclick="openSettings()">⚙ 设置</button>
 </header>
 
@@ -57,6 +61,17 @@
         <div class="cfg-line"><label>启用</label><input type="checkbox" id="cfgDshOn"></div>
         <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
         <div class="cfg-line"><label>模型</label><input type="text" id="cfgDshModel" placeholder="deepseek-v4-flash"></div>
+      </section>
+
+      <section class="cfg-sec">
+        <h3>🎤 语音入口</h3>
+        <p class="cfg-tip">聊天框旁的 🎤 用浏览器内置语音识别（Chrome/Edge 支持中文，零服务端零 Key）。说话后文字自动填进任务标题，可改可发。</p>
+      </section>
+
+      <section class="cfg-sec">
+        <h3>🧩 MCP / Skills 管理</h3>
+        <p class="cfg-tip">插件安装到「所有智能体」= 把安装命令下发到每台设备的 Agent 执行。选中插件后可一键分发；本机插件需在 DSH 里装。</p>
+        <div id="pluginList" class="cfg-list"></div>
       </section>
 
       <section class="cfg-sec">

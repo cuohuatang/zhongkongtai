@@ -1,0 +1,17 @@
+{
+  "name": "智能体中控台",
+  "short_name": "中控台",
+  "description": "一人公司的 AI 员工队中控台：远程开关机、桌面墙、任务流、语音入口",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#4fd1c5",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
