@@ -19,6 +19,26 @@ function createWindow() {
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   });
   win.loadURL(target);
+  // 服务未启动时显示引导页（避免白屏），每 3 秒自动重试
+  win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => {
+    if (!isMain) return;
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body{background:#0b1020;color:#e8edf7;font-family:"Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+.box{max-width:520px;text-align:center;padding:32px}
+h1{font-size:22px;margin:0 0 12px}
+p{color:#93a0b8;font-size:14px;line-height:2}
+button{margin-top:20px;padding:12px 32px;border:0;border-radius:10px;background:linear-gradient(90deg,#4fd1c5,#b69bff);color:#08121f;font-size:15px;font-weight:700}
+</style></head><body><div class="box">
+<h1>⏳ 中控台服务未启动</h1>
+<p>正在自动重试连接 ${target} …<br>
+首次使用：请双击桌面「中控台服务」图标启动后端<br>
+或运行安装目录内 resources\\console-service.bat<br>
+服务启动成功后此页面会自动进入控制台</p>
+<button onclick="location.href='${target}'">立即重试</button>
+</div></body></html>`));
+    setTimeout(() => win.loadURL(target).catch(() => {}), 3000);
+  });
   // 外部链接用系统浏览器打开，不在壳里跳走
   win.webContents.setWindowOpenHandler(({ url }) => {
     require('electron').shell.openExternal(url);

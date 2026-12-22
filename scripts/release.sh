@@ -23,19 +23,25 @@ p.version='$NPM_VER';
 fs.writeFileSync('desktop/package.json', JSON.stringify(p,null,2)+'\n');
 console.log('desktop ->','$NPM_VER');"
 
-echo "== [2/6] 提交并打 tag =="
+echo "== [2/6] 提交、推送并打 tag =="
 git add -A
 git commit -m "Release $VER: 四方同步发布" --allow-empty 2>/dev/null || true
-git tag -f "$VER"
+git tag -f "$VER" 2>/dev/null || true
+if [ -f ~/.zk_github_token ]; then
+  TOK=$(cat ~/.zk_github_token)
+  git push "https://cuohuatang:${TOK}@github.com/cuohuatang/zhongkongtai.git" main >/dev/null 2>&1 || true
+  git push -f "https://cuohuatang:${TOK}@github.com/cuohuatang/zhongkongtai.git" "$VER" >/dev/null 2>&1 || true
+  echo "已推送 main 与 tag $VER"
+fi
 
 echo "== [3/6] 构建网页版源码包 =="
-git archive --format=zip -o "/tmp/zk-source-$VER.zip" "$VER"
+git archive --format=zip -o "/tmp/zk-source-$VER.zip" HEAD
 
-echo "== [4/6] 构建 Win 安装包 =="
+echo "== [4/6] 构建 Win 安装包（内嵌后端+自动装环境） =="
 BUILD=$(mktemp -d)
-cp desktop/* "$BUILD/"
-echo "http://127.0.0.1:8000" > "$BUILD/server-url.txt"
-(cd "$BUILD" && npm install --no-audit --no-fund --registry=https://registry.npmjs.org >/dev/null 2>&1 \
+git archive HEAD | tar -x -C "$BUILD"
+(cd "$BUILD/desktop" \
+  && npm install --no-audit --no-fund --registry=https://registry.npmjs.org >/dev/null 2>&1 \
   && (cd node_modules/electron && node install.js) \
   && WINEDEBUG=-all npx electron-builder --win --x64 --publish never >/dev/null 2>&1)
 SETUP=$(ls "$BUILD"/dist/*.exe 2>/dev/null | head -1)

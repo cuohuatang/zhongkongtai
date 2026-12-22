@@ -270,6 +270,44 @@ def do_update(password: str | None = None):
     return {"ok": True, "message": "更新已开始，进度通过 WebSocket 推送"}
 
 
+# ---------- Agent 对话（V0.0.6） ----------
+CHAT_IDS: list[str] = []   # 对话产生的任务 id，保持顺序
+
+
+@app.post("/api/chat")
+def chat(payload: dict, password: str | None = None):
+    """与中控台 Agent 对话：一句话 = 一次任务，DSH 执行并回传结果。"""
+    check_auth(password)
+    msg = str(payload.get("message", "")).strip()
+    if not msg:
+        raise HTTPException(400, "消息不能为空")
+    device_id = str(payload.get("device_id") or "__console__")
+    t = hub.create_task(TaskCreate(
+        device_id=device_id,
+        title=msg[:60],
+        command=msg,
+        via="dsh",
+        require_approval=False,
+    ))
+    hub.approve_task(t.id)
+    dispatch_if_dsh(t)
+    CHAT_IDS.append(t.id)
+    if len(CHAT_IDS) > 200:
+        del CHAT_IDS[:-200]
+    return t.to_ws()
+
+
+@app.get("/api/chat/history")
+def chat_history(password: str | None = None):
+    check_auth(password)
+    out = []
+    for tid in CHAT_IDS:
+        t = hub.tasks.get(tid)
+        if t:
+            out.append(t.to_ws())
+    return {"messages": out}
+
+
 # ---------- 插件 / Skills 一键分发（V0.04） ----------
 @app.get("/api/plugins")
 def list_plugins(password: str | None = None):

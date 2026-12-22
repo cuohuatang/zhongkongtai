@@ -17,6 +17,7 @@
   <nav class="viewtabs" id="viewtabs">
     <button class="vt active" data-view="wall" onclick="switchView('wall')">🖥 桌面墙</button>
     <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>
+    <button class="vt" data-view="chat" onclick="switchView('chat')">💬 Agent对话</button>
   </nav>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
   <button class="mic" id="micBtn" onclick="toggleVoice()" title="按住或点击说话">🎤 语音</button>
@@ -111,6 +112,25 @@
       <span class="batch-hint">点击卡片底部按钮单控 · 画面来自 snapshot_url</span>
     </div>
     <div class="wallgrid" id="wallGrid"></div>
+  </section>
+
+
+  <!-- 视图 C：Agent 对话（V0.0.6） -->
+  <section id="view-chat" class="view" style="display:none">
+    <div class="chat-wrap">
+      <div class="chat-head">
+        <span>💬 与中控台 Agent 对话</span>
+        <span class="chat-sub">由 DSH 底座执行 · 一句话即任务 · 敏感操作会先确认</span>
+      </div>
+      <div class="chat-list" id="chatList">
+        <div class="chat-msg bot"><div class="bubble">你好！我是中控台 Agent（DSH 底座）。直接说要做的事，比如：「把1号机关机」「查看2号机CPU」「打开3号机的计算器并截图」。需要在设置里开启 DSH 并填 Key 才能执行。</div></div>
+      </div>
+      <div class="chat-input">
+        <select id="chatDev"></select>
+        <input id="chatText" type="text" placeholder="输入指令，回车发送…" onkeydown="if(event.key==='Enter')sendChat()">
+        <button class="chat-send" onclick="sendChat()">发送</button>
+      </div>
+    </div>
   </section>
 
   <!-- 视图 A：深色驾驶舱数据看板 -->

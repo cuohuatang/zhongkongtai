@@ -15,6 +15,9 @@ function switchView(view) {
   document.querySelectorAll('.vt').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.getElementById('view-wall').classList.toggle('active', view === 'wall');
   document.getElementById('view-deck').classList.toggle('active', view === 'deck');
+  const chatEl = document.getElementById('view-chat');
+  if (chatEl) chatEl.classList.toggle('active', view === 'chat');
+  if (view === 'chat') loadChat();
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   render();
 }
@@ -38,6 +41,7 @@ function connect() {
     else if (msg.type === 'task') {
       const i = state.tasks.findIndex(t => t.id === msg.task.id);
       if (i >= 0) state.tasks[i] = msg.task; else state.tasks.push(msg.task);
+      if (chatTaskIds.has(msg.task.id)) appendChatMsg(msg.task);
     }
     else if (msg.type === 'update') { onUpdateEvent(msg); }
     render();
@@ -428,3 +432,78 @@ function onUpdateEvent(d) {
 }
 
 checkVersion();
+
+// ---------- Agent 对话（V0.0.6） ----------
+const chatTaskIds = new Set();
+
+async function loadChat() {
+  try {
+    const r = await fetch(`/api/chat/history${P()}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    chatTaskIds.clear();
+    d.messages.forEach(t => { chatTaskIds.add(t.id); appendChatMsg(t); });
+  } catch (e) { /* 静默 */ }
+  refreshChatDevs();
+}
+
+function refreshChatDevs() {
+  const sel = document.getElementById('chatDev');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="__console__">中控机本身</option>' +
+    state.devices.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+
+function appendChatMsg(t) {
+  const list = document.getElementById('chatList');
+  if (!list) return;
+  const mine = document.querySelector(`.chat-msg[data-tid="${t.id}"]`);
+  if (mine) { mine.querySelector('.bubble').textContent = chatBubble(t); return; }
+  const div = document.createElement('div');
+  div.className = 'chat-msg bot';
+  div.dataset.tid = t.id;
+  div.innerHTML = `<div class="bubble">${chatBubble(t)}</div>`;
+  list.appendChild(div);
+  list.scrollTop = list.scrollHeight;
+}
+
+function chatBubble(t) {
+  const st = t.state || 'pending';
+  const icon = st === 'done' ? '✅' : st === 'failed' ? '❌' : st === 'running' ? '⏳' : '📨';
+  let s = `${icon} ${t.title || ''}`;
+  if (t.result) s += `\n${t.result}`;
+  if (st === 'running' && !t.result) s += '\n正在执行…';
+  return s;
+}
+
+async function sendChat() {
+  const input = document.getElementById('chatText');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  const dev = document.getElementById('chatDev').value;
+  const list = document.getElementById('chatList');
+  const me = document.createElement('div');
+  me.className = 'chat-msg me';
+  me.innerHTML = `<div class="bubble">${text}</div>`;
+  list.appendChild(me);
+  list.scrollTop = list.scrollHeight;
+  try {
+    const r = await fetch(`/api/chat${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, device_id: dev }),
+    });
+    const t = await r.json();
+    if (!r.ok) throw new Error(t.detail || '发送失败');
+    chatTaskIds.add(t.id);
+    appendChatMsg(t);
+  } catch (e) {
+    const err = document.createElement('div');
+    err.className = 'chat-msg bot';
+    err.innerHTML = `<div class="bubble">⚠️ ${e.message || e}</div>`;
+    list.appendChild(err);
+    list.scrollTop = list.scrollHeight;
+  }
+}
