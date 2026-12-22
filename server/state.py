@@ -36,6 +36,25 @@ class Hub:
             return True
         return False
 
+    def reload_devices(self, devices: list[DeviceConfig], power_api: dict) -> None:
+        """设置界面保存后热重载：同 id 保留实时状态，新增/移除广播给前端。"""
+        old = self.devices
+        self.power_api = power_api
+        self.devices = {}
+        for cfg in devices:
+            rt = DeviceRuntime(cfg=cfg)
+            if cfg.id in old:
+                prev = old[cfg.id]
+                rt.power, rt.agent = prev.power, prev.agent
+                rt.last_heartbeat = prev.last_heartbeat
+                rt.cpu_percent, rt.mem_percent = prev.cpu_percent, prev.mem_percent
+                rt.current_task, rt.note = prev.current_task, prev.note
+            self.devices[cfg.id] = rt
+        for gone in set(old) - set(self.devices):
+            self.broadcast_sync({"type": "device_removed", "device": gone})
+        for rt in self.devices.values():
+            self.broadcast_sync({"type": "device", "device": rt.to_ws()})
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "type": "snapshot",

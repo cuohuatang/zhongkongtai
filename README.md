@@ -11,7 +11,8 @@
 - ✅ **远程开关机**：封装微联云开机卡 HTTP API，开机失败自动用 WOL（魔术包）兜底。
 - ✅ **双执行通道**：轻量任务走设备端 Agent 执行命令行；复杂桌面操作走 **DSH 智能体底座 + CrossDesk MCP**。V0.02 起 `via=dsh` 通过官方 Python SDK 真正执行并回写结果，未装 SDK 时优雅降级。
 - ✅ **敏感任务审批**：任务可标记"需审批"，人工确认后才下发。
-- ✅ **手机可用**：响应式 Web 界面，手机浏览器/Tailscale 内网访问即可遥控。
+- ✅ **手机可用**：响应式 Web 界面，手机浏览器/Tailscale 内网访问即可遥控；设置页一键生成二维码，手机扫码直达控制台。
+- ✅ **设置界面**：所有配置集中在一个简洁抽屉里 —— 扫码连接、开机卡 token、CrossDesk 连接信息、DSH 开关与 Key、访问口令。token/key 只写 `.env` 且脱敏回显，留空即不修改。
 
 ## 架构
 
@@ -85,6 +86,23 @@ curl "http://<中控机IP>:8000/api/dsh/status?password=<口令>"   # status=rea
 | GET | `/api/task/pending/{id}` | Agent 取待执行任务 |
 | POST | `/api/task/{id}/result` | Agent 回传结果 |
 | GET | `/api/dsh/status` | DSH 底座状态 |
+| GET | `/api/config` | 读取配置（脱敏，不含明文 token/key） |
+| POST | `/api/config` | 保存配置（留空字段不改，立即生效） |
+| GET | `/api/qr?text=...` | 把文本生成 SVG 二维码（手机扫码） |
+
+### 6. 设置界面（推荐，最简入口）
+
+打开网页右上角「⚙ 设置」，或直接访问 `http://<中控机IP>:8000/#settings`：
+
+| 区块 | 你要做什么 | 说明 |
+|---|---|---|
+| 📱 扫码连接 | 手机扫二维码 | 手机连同一 Wi-Fi / Tailscale 后扫码直达控制台，不用记 IP |
+| 🔌 开机卡 token | 每台机粘贴 token | 留空=不改；只存 `.env`，不回显 |
+| 🖥️ CrossDesk | 复制 ID | 官方用 9 位 ID + 6 位密码，**不支持扫码配对**，复制后在手机端填 |
+| 🤖 DSH | 打开开关 + 填 Key | 让 `via=dsh` 任务真正执行 |
+| 🔑 访问口令 | 填新口令 | 留空=不改，保存后立即生效 |
+
+保存后配置立即生效，不必重启。字段刻意做少，能留空就留空。
 
 ## 安全说明
 
@@ -105,5 +123,6 @@ curl "http://<中控机IP>:8000/api/dsh/status?password=<口令>"   # status=rea
 
 ## 版本
 
+- **V0.03**（2026-12-22）：设置界面集中所有配置（扫码连接 + token + CrossDesk 信息 + DSH + 口令），脱敏回显、留空不改、保存即生效；新增 `/api/config` 读写与 `/api/qr` 二维码接口。
 - **V0.02**（2026-12-22）：DSH 底座真正对接 —— 通过官方 Python SDK 执行 `via=dsh` 任务并回写结果；`/api/dsh/status` 改为真实探测；一键部署脚本 `scripts/setup_dsh.sh`；修复免审批任务卡在 pending 的问题。未装 SDK/未配 key 时优雅降级，不影响开关机与实时监控。
 - **V0.01**（2026-12-22）：首个可运行版本 —— 无限扩展、WebSocket 实时监控、远程开关机与 WOL 兜底、任务流与审批、DSH 底座集成骨架，以及 **A+C 组合 UI**（桌面预览墙 + 深色数据看板，含群控与画面预览）。

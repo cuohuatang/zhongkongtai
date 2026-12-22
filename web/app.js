@@ -186,10 +186,118 @@ function render() {
     </div>`).join('') || '<p style="color:var(--fg3)">暂无任务。</p>';
 }
 
+/* ---------- 设置抽屉（V0.03） ---------- */
+let cfgCache = null;
+
+async function openSettings() {
+  document.getElementById('settingsMask').classList.add('open');
+  document.getElementById('saveMsg').textContent = '';
+  try {
+    const r = await fetch(`/api/config${P()}`);
+    if (r.status === 401) { document.getElementById('saveMsg').textContent = '口令错误，请重新输入'; return; }
+    cfgCache = await r.json();
+    renderSettings();
+    loadQr();
+  } catch (e) {
+    document.getElementById('saveMsg').textContent = '配置加载失败：' + e;
+  }
+}
+
+function closeSettings() {
+  document.getElementById('settingsMask').classList.remove('open');
+}
+
+function renderSettings() {
+  const c = cfgCache;
+  // token：只显示是否已配置，输入框留空表示不改
+  document.getElementById('tokenList').innerHTML = c.devices.map(d => {
+    const t = c.power_tokens[d.id] || { configured: false, env_key: '' };
+    return `<div class="cfg-item">
+      <span class="nm">${escapeHtml(d.name)}</span>
+      <span class="st ${t.configured ? 'st-yes' : 'st-no'}">${t.configured ? '已配置' : '未配置'}</span>
+      <input type="password" data-token="${d.id}" placeholder="${t.configured ? '留空不改' : '粘贴开机卡 token'}" autocomplete="off">
+    </div>`;
+  }).join('') || '<p class="cfg-tip">还没有设备。</p>';
+
+  // CrossDesk：9 位 ID + 6 位密码，一键复制（官方不支持扫码配对）
+  document.getElementById('crossList').innerHTML = c.devices.map(d => {
+    const info = `ID ${d.id} · ${d.os} · IP ${d.ip || '未配置'}${d.agent_port ? ':' + d.agent_port : ''}`;
+    return `<div class="cfg-item">
+      <span class="nm">${escapeHtml(d.name)}</span>
+      <span style="color:var(--fg3);flex:1;min-width:120px">${escapeHtml(info)}</span>
+      <button class="mini" data-copy="${escapeAttr(d.id)}" onclick="copyText(this.dataset.copy)">复制 ID</button>
+    </div>`;
+  }).join('') || '<p class="cfg-tip">还没有设备。</p>';
+
+  const d = c.dsh || {};
+  document.getElementById('cfgDshOn').checked = !!d.enabled;
+  document.getElementById('cfgDshKey').value = '';
+  document.getElementById('cfgDshKeyHint').textContent = d.api_key_configured ? '✓ 已配置（留空不改）' : '未配置';
+  document.getElementById('cfgDshModel').value = d.model || '';
+  document.getElementById('cfgPassword').value = '';
+}
+
+function loadQr() {
+  // 手机扫码打开控制台：优先用当前访问地址，保证扫出来就能连
+  const url = location.origin + location.pathname;
+  document.getElementById('qrUrl').textContent = url;
+  const box = document.getElementById('qrBox');
+  const src = `/api/qr?text=${encodeURIComponent(url)}${P()}`;
+  const img = new Image();
+  img.onload = () => { box.innerHTML = ''; box.appendChild(img); };
+  img.onerror = () => { box.textContent = '口令错误，请重新输入'; };
+  img.src = src;
+}
+
+function copyText(text) {
+  if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+  else { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  const msg = document.getElementById('saveMsg');
+  msg.textContent = '已复制：' + text;
+}
+
+async function saveSettings() {
+  const pwd = document.getElementById('cfgPassword').value;
+  const key = document.getElementById('cfgDshKey').value;
+  const model = document.getElementById('cfgDshModel').value;
+  const tokens = {};
+  document.querySelectorAll('[data-token]').forEach(el => {
+    if (el.value.trim()) tokens[el.dataset.token] = el.value.trim();
+  });
+  const payload = {
+    password: pwd,
+    power_tokens: tokens,
+    dsh: {
+      enabled: document.getElementById('cfgDshOn').checked,
+      api_key: key,
+      model: model,
+    },
+    // 设备清单不改：保持简洁；增删设备后续版本再做
+  };
+  const msg = document.getElementById('saveMsg');
+  msg.textContent = '保存中…';
+  try {
+    const r = await fetch(`/api/config${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    if (r.status === 401) { msg.textContent = '口令错误'; return; }
+    if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
+    msg.textContent = '✓ 已保存，设置立即生效';
+    // 若改了口令，前端内存里的旧口令失效，提示刷新
+    if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
+    cfgCache = await (await fetch(`/api/config${P()}`)).json();
+    renderSettings();
+  } catch (e) {
+    msg.textContent = '保存失败：' + e;
+  }
+}
+
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function escapeAttr(s) { return escapeHtml(s); }
 
-switchView(location.hash === '#deck' ? 'deck' : 'wall');   // 支持 #deck / #wall 直达视图
+const initialHash = location.hash;                          // 先记住，switchView 会改写 hash
+switchView(initialHash === '#deck' ? 'deck' : 'wall');       // 支持 #deck / #wall 直达视图
+if (initialHash === '#settings') openSettings();             // 支持 #settings 直达设置
 connect();

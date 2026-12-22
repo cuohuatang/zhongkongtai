@@ -14,8 +14,64 @@
     <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>
   </nav>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
-  <button class="pw" id="pwBtn" onclick="setPassword()">🔑 口令</button>
+  <button class="pw" id="setBtn" onclick="openSettings()">⚙ 设置</button>
 </header>
+
+<!-- 设置抽屉：所有配置集中在这里，能留空就留空，能扫码就扫码 -->
+<div id="settingsMask" class="mask" onclick="if(event.target===this)closeSettings()">
+  <aside class="drawer">
+    <div class="drawer-head">
+      <h2>⚙ 设置</h2>
+      <button class="drawer-close" onclick="closeSettings()">✕</button>
+    </div>
+    <div class="drawer-body">
+
+      <section class="cfg-sec">
+        <h3>📱 手机遥控 · 扫码连接</h3>
+        <p class="cfg-tip">手机连到和中控机同一个 Wi-Fi / Tailscale 后，扫下面的码直接打开控制台，不用记 IP。</p>
+        <div class="qr-row">
+          <div class="qr-box" id="qrBox">二维码生成中…</div>
+          <div class="qr-side">
+            <div id="qrUrl" class="qr-url">—</div>
+            <button onclick="copyText(document.getElementById('qrUrl').textContent)">复制地址</button>
+            <p class="cfg-tip">手机没装 CrossDesk 也能用浏览器遥控；要桌面画面见下方 CrossDesk。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="cfg-sec">
+        <h3>🔌 开机卡 token</h3>
+        <p class="cfg-tip">只在 .env 保存，不进代码库、不回显。留空 = 不改原来的值。每台机填自己那一串。</p>
+        <div id="tokenList" class="cfg-list"></div>
+      </section>
+
+      <section class="cfg-sec">
+        <h3>🖥️ CrossDesk 远控</h3>
+        <p class="cfg-tip">官方用「9 位 ID + 6 位密码」连接，不支持扫码配对。下面是每台机的连接信息，一键复制去手机 CrossDesk 里填。</p>
+        <div id="crossList" class="cfg-list"></div>
+      </section>
+
+      <section class="cfg-sec">
+        <h3>🤖 DSH 智能体</h3>
+        <p class="cfg-tip">打开开关 + 填 DeepSeek API Key，任务选「DSH 智能体」才会真正执行。Key 只存 .env。</p>
+        <div class="cfg-line"><label>启用</label><input type="checkbox" id="cfgDshOn"></div>
+        <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
+        <div class="cfg-line"><label>模型</label><input type="text" id="cfgDshModel" placeholder="deepseek-v4-flash"></div>
+      </section>
+
+      <section class="cfg-sec">
+        <h3>🔑 访问口令</h3>
+        <p class="cfg-tip">网页/手机进控制台要输这个口令。留空 = 不改原来的口令。</p>
+        <div class="cfg-line"><label>新口令</label><input type="password" id="cfgPassword" placeholder="留空保持不变"></div>
+      </section>
+
+      <div class="drawer-foot">
+        <button class="primary" onclick="saveSettings()">保存设置</button>
+        <span id="saveMsg" class="save-msg"></span>
+      </div>
+    </div>
+  </aside>
+</div>
 
 <main>
   <!-- 统计条：两个视图共用 -->

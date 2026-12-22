@@ -8,15 +8,18 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import qrcode
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from qrcode.image.svg import SvgPathImage
 
-from . import dsh, power
+from . import config_store, dsh, power
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -212,6 +215,43 @@ def dsh_status(password: str | None = None):
     """DSH SDK + API key 的真实就绪状态；via=dsh 任务能否执行看这里。"""
     check_auth(password)
     return JSONResponse(dsh.probe())
+
+
+# ---------- 设置界面（V0.03） ----------
+@app.get("/api/config")
+def get_config(password: str | None = None):
+    check_auth(password)
+    devs = [rt.cfg for rt in hub.devices.values()]
+    return config_store.read_config(devs)
+
+
+@app.post("/api/config")
+def save_config(payload: dict, password: str | None = None):
+    global PASSWORD
+    check_auth(password)
+    devs = [rt.cfg for rt in hub.devices.values()]
+    result = config_store.write_config(payload, devs)
+
+    # 重新加载设备（保留实时状态），让设置在当前进程立即生效
+    new_devices, new_api = load_devices_config()
+    hub.reload_devices(new_devices, new_api)
+    PASSWORD = os.environ.get("CONSOLE_PASSWORD", "zhongkongtai")
+    return result
+
+
+@app.get("/api/qr")
+def make_qr(text: str, password: str | None = None):
+    """把任意文本（中控台地址/说明链接）生成 SVG 二维码，供手机扫码。"""
+    check_auth(password)
+    if not text or len(text) > 500:
+        raise HTTPException(400, "二维码内容为空或过长")
+    qr = qrcode.QRCode(box_size=6, border=2)
+    qr.add_data(text)
+    qr.make(fit=True)
+    img = qr.make_image(image_factory=SvgPathImage)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(content=buf.getvalue(), media_type="image/svg+xml")
 
 
 # ---------- 静态页面 ----------
