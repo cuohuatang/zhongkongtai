@@ -9,7 +9,7 @@
 - ✅ **实时状态**：WebSocket 推送，UI 实时显示每台电脑的电源状态、在线/离线、CPU/内存、当前任务。
 - ✅ **A+C 双视图 UI**：默认 **C 桌面预览墙**（每台电脑实时画面缩略图 + 群控批量开关机），顶部一键切到 **A 深色驾驶舱数据看板**（统计卡片 + CPU/内存进度条 + 任务流）。画面通过每台设备的 `snapshot_url` 接入 CrossDesk DeskHub 截图，未配置则优雅降级为占位图。
 - ✅ **远程开关机**：封装微联云开机卡 HTTP API，开机失败自动用 WOL（魔术包）兜底。
-- ✅ **双执行通道**：轻量任务走设备端 Agent 执行命令行；复杂桌面操作走 **DSH 智能体底座 + CrossDesk MCP**。
+- ✅ **双执行通道**：轻量任务走设备端 Agent 执行命令行；复杂桌面操作走 **DSH 智能体底座 + CrossDesk MCP**。V0.02 起 `via=dsh` 通过官方 Python SDK 真正执行并回写结果，未装 SDK 时优雅降级。
 - ✅ **敏感任务审批**：任务可标记"需审批"，人工确认后才下发。
 - ✅ **手机可用**：响应式 Web 界面，手机浏览器/Tailscale 内网访问即可遥控。
 
@@ -61,8 +61,14 @@ python agent/agent.py --server http://<中控机IP>:8000 --id pc2
 
 ### 5. （可选）启用 DSH 智能体通道
 
-见 [dsh/README.md](dsh/README.md)。装上 DSH Desktop + CrossDesk MCP 插件后，
-任务选 `DSH 智能体` 即可让 AI 操作远端桌面。
+```bash
+bash scripts/setup_dsh.sh          # 安装官方 SDK + 初始化隔离目录 + 写 .env
+# 在 .env 填 DEEPSEEK_API_KEY，然后重启中控台
+curl "http://<中控机IP>:8000/api/dsh/status?password=<口令>"   # status=ready 即就绪
+```
+
+之后任务选 `DSH 智能体` 就会真正交给 DSH 执行，结果实时回写到任务流。
+操作远端电脑桌面需再装 CrossDesk MCP 插件，详见 [dsh/README.md](dsh/README.md)。
 
 ## API 一览
 
@@ -99,4 +105,5 @@ python agent/agent.py --server http://<中控机IP>:8000 --id pc2
 
 ## 版本
 
+- **V0.02**（2026-12-22）：DSH 底座真正对接 —— 通过官方 Python SDK 执行 `via=dsh` 任务并回写结果；`/api/dsh/status` 改为真实探测；一键部署脚本 `scripts/setup_dsh.sh`；修复免审批任务卡在 pending 的问题。未装 SDK/未配 key 时优雅降级，不影响开关机与实时监控。
 - **V0.01**（2026-12-22）：首个可运行版本 —— 无限扩展、WebSocket 实时监控、远程开关机与 WOL 兜底、任务流与审批、DSH 底座集成骨架，以及 **A+C 组合 UI**（桌面预览墙 + 深色数据看板，含群控与画面预览）。

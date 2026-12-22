@@ -16,9 +16,9 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import power
+from . import dsh, power
 from .config import load_devices_config, load_env
-from .models import DeviceConfig, Heartbeat, TaskCreate
+from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
 
 load_env()
@@ -29,6 +29,51 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 PASSWORD = os.environ.get("CONSOLE_PASSWORD", "zhongkongtai")
 
+_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _on_dsh_done(task_id: str, ok: bool, result: str) -> None:
+    """DSH 工作线程回写任务结果：必须调度回事件循环，避免跨线程操作 asyncio 队列。"""
+    if _loop and _loop.is_running():
+        asyncio.run_coroutine_threadsafe(_finish_task_async(task_id, ok, result), _loop)
+    else:
+        hub.finish_task(task_id, ok, result)
+
+
+async def _finish_task_async(task_id: str, ok: bool, result: str) -> None:
+    hub.finish_task(task_id, ok, result)
+
+
+dsh_runner = dsh.DSHRunner(on_done=_on_dsh_done)
+
+
+def dsh_prompt(task: Task) -> str:
+    """把中控台任务翻译成给 DSH agent 的指令。"""
+    dev = hub.devices.get(task.device_id)
+    if dev:
+        target = f"目标电脑：{dev.cfg.name}（id={task.device_id}，系统={dev.cfg.os}，内网IP={dev.cfg.ip or '未配置'}）"
+    else:
+        target = f"目标电脑 id={task.device_id}（已降低权限或无直连信息）"
+    parts = [
+        "你是「智能体中控台」的 DSH 执行智能体。请完成以下任务并简要汇报结果：",
+        f"任务名称：{task.title}",
+        target,
+    ]
+    if task.command:
+        parts.append(f"具体要求/命令：{task.command}")
+    parts.append(
+        "执行约定：命令行任务用本地 shell；需要操作远端电脑桌面时，"
+        "使用已配置的 CrossDesk MCP 工具连接目标机。"
+        "涉及关机、删除、发外部消息等敏感操作时先说明再执行。"
+    )
+    return "\n".join(parts)
+
+
+def dispatch_if_dsh(task: Task) -> None:
+    """已批准且 via=dsh 的任务，提交给 DSH 后台执行器。"""
+    if task.via == "dsh":
+        dsh_runner.submit(task.id, dsh_prompt(task))
+
 
 async def sweep_loop():
     while True:
@@ -38,6 +83,8 @@ async def sweep_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _loop
+    _loop = asyncio.get_running_loop()
     task = asyncio.create_task(sweep_loop())
     yield
     task.cancel()
@@ -125,14 +172,24 @@ def create_task(data: TaskCreate, password: str | None = None):
     if data.device_id not in hub.devices:
         raise HTTPException(404, "设备不存在")
     t = hub.create_task(data)
+    if not data.require_approval:
+        # V0.02 修复：免审批任务直接置为已批准，不再卡在 pending
+        hub.approve_task(t.id)
+        if data.via == "agent":
+            # Agent 通道由设备端轮询 pending_commands 领取，无需额外动作
+            pass
+        else:
+            dispatch_if_dsh(t)
     return t.to_ws()
 
 
 @app.post("/api/task/{task_id}/approve")
 def approve_task(task_id: str, password: str | None = None):
     check_auth(password)
+    t = hub.tasks.get(task_id)
     if not hub.approve_task(task_id):
         raise HTTPException(400, "任务不可审批")
+    dispatch_if_dsh(t)
     return {"ok": True}
 
 
@@ -149,18 +206,12 @@ def task_result(task_id: str, ok: bool, result: str = ""):
     return {"ok": True}
 
 
-# ---------- DSH 底座集成占位 ----------
+# ---------- DSH 底座（真实探测） ----------
 @app.get("/api/dsh/status")
 def dsh_status(password: str | None = None):
-    """DSH 底座 + CrossDesk MCP 的连接状态（V0.01 返回配置指引）。"""
+    """DSH SDK + API key 的真实就绪状态；via=dsh 任务能否执行看这里。"""
     check_auth(password)
-    return JSONResponse({
-        "base": "DSH (DeepSeek Harness)",
-        "remote_tool": "CrossDesk MCP",
-        "status": "external_runtime",
-        "hint": "在 1 号机安装 DSH Desktop，再装 CrossDesk MCP 插件包；"
-                "Agent 通过 dsh 方式下发任务，画面在 DSH 对话侧栏监看。详见 dsh/README.md",
-    })
+    return JSONResponse(dsh.probe())
 
 
 # ---------- 静态页面 ----------

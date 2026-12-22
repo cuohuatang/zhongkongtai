@@ -1,67 +1,107 @@
-# DSH 底座集成（需求③）
+# DSH 底座集成（V0.02 真正对接）
 
-## 结论：可以用 DSH 当底座，而且它是官方验证过的组合
+## 一句话结论
 
-**DSH（DeepSeek Harness）** 是开源的智能体框架（Agent Harness），
-仓库：`github.com/deepseek-ai/deepseek-harness`。核心思想是"一切皆插件、运行可重建"，
-相当于一个**智能体操作系统内核**：模型、工具、策略、存储、界面都是可组合插件。
+中控台通过 **DSH 官方 Python SDK**（`deepseek-harness-sdk`）真正执行 `via=dsh` 任务：
+`DeepSeekHarness.run(prompt, session_id)` 提交任务、等待 agent 完成、拿回 `final_response`，
+结果自动回写中控台任务流并在网页实时显示。不再只是占位接口。
 
-**关键**：CrossDesk 官方原生支持 DSH —— 装一个 MCP 插件包，就能在 DSH 对话里
-让 Agent 查看并操作远端电脑，画面在对话右侧栏实时监看。这正是你要的"驾驶员 + 中控"。
+## 仓库与许可
+
+- 官方仓库：`github.com/deepseek-ai/deepseek-harness`（MIT，DeepSeek AI 官方）
+- 状态：**Developer Preview，会有破坏性变更** —— 升级 SDK 前先看官方 Release
+- 编程接口：`pip install deepseek-harness-sdk`（自带匹配的原生运行时 wheel，**无需系统 Node.js**）
+- 远端桌面：DSH 内置 Computer Use 操作**本机**；操作其他电脑需 CrossDesk MCP 桥接
 
 ## 三层关系
 
 | 层 | 组件 | 角色 |
 |---|---|---|
-| 底座（内核） | DSH / DeepSeek Harness | 智能体运行时：管工具、权限、记忆、会话、插件 |
-| 桌面宿主 | DSH Desktop（社区开源，MIT） | 把 DSH 装成 Windows/macOS 桌面应用，托盘常驻、免配 Node |
-| 远端操作 | CrossDesk MCP 插件 | 让 DSH 里的 Agent 看屏、点击、打字、传文件 |
+| 底座 | DSH SDK（sdk profile） | 智能体运行时：工具、权限、会话、插件 |
+| 远端操作 | CrossDesk MCP 插件 | 让 agent 看屏、点击、打字、传文件（操作远端机） |
+| 中控对接 | `server/dsh.py` | 后台线程调 SDK，把任务/结果映射回中控台任务流 |
 
-## 在本项目中的位置
+## 数据流
 
 ```
-手机/网页 → 中控台(FastAPI) → 任务 via=dsh → DSH 底座 → CrossDesk MCP → 目标机 CrossDesk 被控端
+网页下发 via=dsh 任务
+   → 审批（或免审批直接放行）
+   → main.dispatch_if_dsh() → DSHRunner 后台线程
+   → DeepSeekHarness.run(prompt, session_id="zk-<任务id>")
+   → on_done 回调（run_coroutine_threadsafe 回到事件循环）
+   → hub.finish_task() → WebSocket 推送 → 网页任务流显示结果
 ```
 
-- 任务 `via=agent`：走项目自带的轻量 Agent（执行命令行脚本）。
-- 任务 `via=dsh`：交给 DSH 底座，由智能体通过 CrossDesk MCP 操作远端桌面。
+> SDK 的 `run()` 是同步阻塞的，所以必须在后台线程调用；
+> 否则一次任务会让所有设备的实时监控停摆。
 
-## 安装步骤（在 1 号中控机上）
+## 部署步骤（在中控机上运行）
 
-1. 安装 DSH Desktop（社区版，MIT）
-   - 下载：搜索 `dsh-desktop` 的 GitHub Release，选 Windows x64 或 macOS Universal
-   - 安装包自带 Electron/Node/pnpm 和固定版本 DSH，无需自己装 Node
+```bash
+# 1. 一键安装 SDK + 初始化隔离目录 + 写入 .env 配置
+bash scripts/setup_dsh.sh
 
-2. 安装 CrossDesk MCP 插件包
-   - 在 CrossDesk 的 GitHub 构建产物页下载 `crossdesk-mcp-<平台>.tgz`
-     （如 `chunkdash-crossdesk-mcp-0.2.0.tgz`）
-   - 在 DSH 终端执行：
-     ```
-     dsh plugin --profile desktop add /绝对路径/chunkdash-crossdesk-mcp-0.2.0.tgz
-     ```
-   - 重启 DSH，确认 `@chunkdash/crossdesk-mcp` 已启用
+# 2. 在 .env 里填你的 key（脚本故意不代填）
+#    DEEPSEEK_API_KEY=sk-...
+#    可选：DEEPSEEK_BASE_URL（OpenAI 兼容端点）、DSH_MODEL
 
-3. 配置远端电脑
-   - 每台工作机安装并运行 CrossDesk 客户端，保持在线
-   - 记录 9 位设备 ID 和访问密码（**密码不要进聊天/代码，只在 DSH 面板里输**）
-   - 授予屏幕录制 / 辅助功能权限
+# 3. 启动中控台
+bash scripts/run.sh
+```
 
-4. 使用中控台
-   - 在任务栏选择 `DSH 智能体`，下发任务
-   - Agent 会在 DSH 对话右侧打开 CrossDesk 监看面板
-   - 你在面板里选设备、输密码、选"仅查看"或"允许控制"
-   - 可实时监看、暂停 Agent、人工接管、断开
+打开网页 → 顶部「数据看板」→ 任务流选择「DSH 智能体」下发任务。
+点右上角「🔑 口令」不用动，DSH 状态在侧边（见下方自检）。
 
-## 重要约束（V0.01 必读）
+### 自检是否真的就绪
 
-- **可信设备限制**：若被控端开启了"仅允许可信设备控制"，当前 MCP 不支持配对能力，
-  需改用桌面/移动客户端。想让 AI 接管就别开这个限制。
-- **版本耦合**：CrossDesk 的 MCP / CLI / 桌面端版本要同步升级，先升服务端再升客户端。
-- **开发版标记**：MCP 侧栏目前在 macOS 的 Codex 和 DSH `0.2.2-rc.1` 上验证过，
-  Harness 网页版不支持侧栏。其他平台以实测为准。
-- **凭据安全**：CrossDesk 密码与系统解锁密码永远只在本地面板输入，
-  不要让 Agent 在聊天或工具参数里传递。
+```bash
+curl "http://<中控机IP>:8000/api/dsh/status?password=<你的口令>"
+```
 
-## MCP 客户端配置参考（Codex / Claude Code）
+`status` 字段含义：
 
-见 `crossdesk-mcp.example.json`。DSH 走插件包安装，不用手写这段。
+| status | 含义 | 处理 |
+|---|---|---|
+| `ready` | SDK、key、开关都就绪，可执行任务 | — |
+| `disabled` | 未启用 | `.env` 设 `DSH_ENABLED=true` |
+| `sdk_missing` | 没装 SDK | 跑 `scripts/setup_dsh.sh` |
+| `api_key_missing` | 没配 key | `.env` 填 `DEEPSEEK_API_KEY` |
+
+## 操作远端电脑（CrossDesk MCP）
+
+DSH 内置 Computer Use 默认操作**运行 DSH 的那台电脑**。要操作其他 4 台电脑，
+需要装 CrossDesk MCP 插件，让 agent 通过它连到远端机：
+
+```bash
+# 先把 crossdesk-mcp-<平台>.tgz 放到 dsh/ 目录，再执行：
+DSH_HOME=<data/dsh-home 的绝对路径> \
+  <项目>/.venv/bin/dsh plugin --profile sdk add file:<项目>/dsh/crossdesk-mcp-<平台>.tgz
+```
+
+然后在任务里写明目标机（中控台会自动把设备名/系统/IP 写进 prompt）。
+CrossDesk 的访问密码**只在本地面板输入**，不要写进聊天、命令行或代码库。
+
+### DSH 自带 Computer Use（操作本机桌面）
+
+1. 打开 DSH Web UI：`dsh web`（默认 `http://127.0.0.1:3080`）
+2. 侧栏 → 插件 → 内置插件配置 → 开启「自动电脑操作」
+3. Windows：保持桌面解锁即可；macOS：授予辅助功能 + 屏幕录制权限
+4. 需要让 Claude Code / Cursor 操作时，用官方 `dsh_cua` MCP server
+   （配置见官方文档 computer-use-mcp，`--profile cua-mcp`）
+
+## 重要约束（必读）
+
+- **隔离目录**：SDK 强制定向独立的 `DSH_HOME` 与 workspace；脚本已设为 `data/dsh-home` 和
+  `data/dsh-workspace`，建议只放可丢弃的临时文件。`sdk-minimal` profile 的 shell 是
+  `danger-full-access`，不要指向重要资料目录。
+- **会话**：每个中控台任务用 `zk-<任务id>` 作 session_id，互不串扰；日志留在
+  `$DSH_HOME/sessions` 下（未压缩 JSONL），注意清理。
+- **并发**：后台线程可并发，但 DSH agent 很吃 token；建议同时只跑少量任务。
+- **Windows 权限**：Smart App Control 可能拦截本地编译的辅助程序；桌面端自带已签名版本。
+- **不推荐把 SDK 塞进中控台进程**：SDK 会拉起独立 `dsh` 子进程并管理其生命周期，
+  中控台只做"提交 + 回收"，职责清晰，DSH 升级不影响中控台主程序。
+
+## 其他 MCP 客户端配置参考
+
+见 `crossdesk-mcp.example.json`（Codex / Claude Code 手动注册 CrossDesk MCP 用；
+DSH 走 `dsh plugin` 安装，不用手写这段）。
