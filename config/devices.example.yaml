@@ -11,6 +11,10 @@ devices:
     mac: "AA:BB:CC:DD:EE:01"  # 网卡 MAC，用于 WOL 兜底唤醒
     ip: "192.168.1.11"        # 内网 IP（Tailscale 填 100.x.x.x）
     agent_port: 9100          # 该机 Agent 监听端口
+    # 桌面预览图 URL：填 CrossDesk DeskHub 截图地址或自建截图服务，桌面墙会实时显示；
+    # 留空则不请求，显示「暂无画面」占位。示例：
+    # snapshot_url: "http://192.168.1.11:9100/snapshot.jpg"
+    snapshot_url: null
 
   - id: pc2
     name: "2号机-干活"

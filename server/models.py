@@ -33,6 +33,7 @@ class DeviceConfig(BaseModel):
     mac: Optional[str] = None
     ip: Optional[str] = None
     agent_port: int = 9100
+    snapshot_url: Optional[str] = None   # 桌面预览图 URL（CrossDesk DeskHub / 自建截图服务）；为空则显示占位
 
 
 class DeviceRuntime(BaseModel):
@@ -54,6 +55,7 @@ class DeviceRuntime(BaseModel):
             "role": self.cfg.role,
             "power": self.power.value,
             "agent": self.agent.value,
+            "snapshot_url": self.cfg.snapshot_url,
             "last_heartbeat": self.last_heartbeat.isoformat() if self.last_heartbeat else None,
             "cpu": self.cpu_percent,
             "mem": self.mem_percent,

@@ -9,11 +9,16 @@
 <body>
 <header>
   <div class="brand">⚡ 智能体中控台 <span class="ver">V0.01</span></div>
+  <nav class="viewtabs" id="viewtabs">
+    <button class="vt active" data-view="wall" onclick="switchView('wall')">🖥 桌面墙</button>
+    <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>
+  </nav>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
   <button class="pw" id="pwBtn" onclick="setPassword()">🔑 口令</button>
 </header>
 
 <main>
+  <!-- 统计条：两个视图共用 -->
   <section class="stats">
     <div class="stat"><b id="sTotal">0</b><small>设备总数</small></div>
     <div class="stat"><b id="sOnline" style="color:var(--green)">0</b><small>在线</small></div>
@@ -22,9 +27,25 @@
     <div class="stat"><b id="sTask">0</b><small>任务</small></div>
   </section>
 
-  <h2 class="sec-title">设备墙 <small>实时状态 · 点击卡片操控</small></h2>
-  <div class="grid" id="deviceGrid"></div>
+  <!-- 视图 C：桌面预览墙（默认主界面） -->
+  <section id="view-wall" class="view active">
+    <div class="batchbar">
+      <span class="batch-label">群控</span>
+      <button class="on" onclick="powerAll('on')">全部开机</button>
+      <button class="off" onclick="powerAll('off')">全部关机</button>
+      <button onclick="powerAll('reboot')">全部重启</button>
+      <button onclick="refreshSnapshots()">↻ 刷新画面</button>
+      <span class="batch-hint">点击卡片底部按钮单控 · 画面来自 snapshot_url</span>
+    </div>
+    <div class="wallgrid" id="wallGrid"></div>
+  </section>
 
+  <!-- 视图 A：深色驾驶舱数据看板 -->
+  <section id="view-deck" class="view">
+    <div class="grid" id="deckGrid"></div>
+  </section>
+
+  <!-- 任务流：两个视图共用 -->
   <h2 class="sec-title">任务流 <small>下发任务 · 敏感操作需审批</small></h2>
   <div class="taskbar">
     <select id="taskDevice"></select>

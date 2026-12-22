@@ -1,11 +1,22 @@
-/* 中控台前端：WebSocket 实时状态 + 设备操控 + 任务流。*/
+/* 中控台前端：WebSocket 实时状态 + 桌面墙/数据看板双视图 + 群控 + 任务流。*/
 let password = sessionStorage.getItem('zk_password') || '';
 let ws = null;
 let state = { devices: [], tasks: [] };
+let currentView = 'wall';           // wall=桌面墙（默认主界面） | deck=数据看板
+let snapshotTick = 0;               // 预览图刷新计数，用于绕过缓存
 
 function setPassword() {
   const v = prompt('输入中控台访问口令：', password);
   if (v !== null) { password = v; sessionStorage.setItem('zk_password', v); connect(); }
+}
+
+function switchView(view) {
+  currentView = view;
+  document.querySelectorAll('.vt').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  document.getElementById('view-wall').classList.toggle('active', view === 'wall');
+  document.getElementById('view-deck').classList.toggle('active', view === 'deck');
+  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  render();
 }
 
 function connect() {
@@ -40,6 +51,18 @@ async function power(id, action) {
   if (r.status === 401) { alert('口令错误'); return; }
 }
 
+async function powerAll(action) {
+  if (!confirm(`确认对【全部设备】执行「${action}」？`)) return;
+  for (const d of state.devices) {
+    await fetch(`/api/device/${d.id}/power/${action}${P()}`, { method: 'POST' });
+  }
+}
+
+function refreshSnapshots() {
+  snapshotTick++;
+  renderWall();
+}
+
 async function submitTask() {
   const body = {
     device_id: document.getElementById('taskDevice').value,
@@ -59,26 +82,64 @@ async function approve(id) {
   await fetch(`/api/task/${id}/approve${P()}`, { method: 'POST' });
 }
 
-function render() {
-  const devs = state.devices;
-  document.getElementById('sTotal').textContent = devs.length;
-  document.getElementById('sOnline').textContent = devs.filter(d => d.agent === 'online').length;
-  document.getElementById('sOff').textContent = devs.filter(d => d.agent === 'offline').length;
-  document.getElementById('sBusy').textContent = devs.filter(d => d.agent === 'busy').length;
-  document.getElementById('sTask').textContent = state.tasks.length;
+function deviceClass(d) {
+  return d.agent === 'busy' ? 'busy' : d.agent === 'online' ? 'online' : d.power === 'error' ? 'error' : 'offline';
+}
+function badgeOf(d) {
+  return d.agent === 'busy' ? ['b-busy', '忙碌']
+       : d.agent === 'online' ? ['b-on', '在线']
+       : ['b-off', '离线'];
+}
 
-  const grid = document.getElementById('deviceGrid');
-  grid.innerHTML = devs.map(d => {
-    const online = d.agent === 'online', busy = d.agent === 'busy';
-    const cls = busy ? 'busy' : online ? 'online' : d.power === 'error' ? 'error' : 'offline';
-    const bcls = busy ? 'b-busy' : online ? 'b-on' : 'b-off';
-    const btxt = busy ? '忙碌' : online ? '在线' : '离线';
+/* ---------- 视图 C：桌面预览墙 ---------- */
+function renderWall() {
+  const grid = document.getElementById('wallGrid');
+  grid.innerHTML = state.devices.map(d => {
+    const cls = deviceClass(d);
+    const [bcls, btxt] = badgeOf(d);
+    const liveOn = d.agent === 'online' || d.power === 'on';
+    const aiOperating = d.agent === 'busy';
+    let preview;
+    if (d.snapshot_url) {
+      const sep = d.snapshot_url.includes('?') ? '&' : '?';
+      const src = `${d.snapshot_url}${sep}_=${snapshotTick}`;
+      preview = `<img src="${escapeAttr(src)}" alt="桌面画面" onerror="this.style.display='none'">`;
+    } else {
+      preview = '';
+    }
+    return `<div class="wcard ${cls}">
+      <div class="preview">
+        <div class="ph"><span class="mon">🖥️</span><span>暂无画面 · 配置 snapshot_url 后显示</span></div>
+        ${preview}
+        <span class="live ${liveOn ? 'on' : ''}">${liveOn ? 'LIVE' : 'OFFLINE'}</span>
+        ${aiOperating ? '<span class="ai-tag">✦ AI 操作中</span>' : ''}
+      </div>
+      <div class="wcard-body">
+        <div class="wcard-head"><h3>${escapeHtml(d.name)}</h3><span class="badge ${bcls}">${btxt}</span></div>
+        <div class="wmeta"><b>${d.id}</b> · ${d.os} · ${d.role}${d.task ? ' · 任务 '+escapeHtml(d.task) : ''}</div>
+        <div class="wactions">
+          <button class="on" onclick="power('${d.id}','on')">开机</button>
+          <button class="off" onclick="power('${d.id}','off')">关机</button>
+          <button onclick="power('${d.id}','reboot')">重启</button>
+          <button onclick="power('${d.id}','status')">查状态</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('') || emptyHint();
+}
+
+/* ---------- 视图 A：深色驾驶舱数据看板 ---------- */
+function renderDeck() {
+  const grid = document.getElementById('deckGrid');
+  grid.innerHTML = state.devices.map(d => {
+    const cls = deviceClass(d);
+    const [bcls, btxt] = badgeOf(d);
     const hb = d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleTimeString() : '从未上报';
     return `<div class="dev ${cls}">
       <h3>${escapeHtml(d.name)} <span class="badge ${bcls}">${btxt}</span></h3>
       <div class="meta">
         <b>电源</b> ${d.power}　<b>角色</b> ${d.role}　<b>系统</b> ${d.os}<br>
-        <b>心跳</b> ${hb}${d.task ? '　<b>任务</b> '+d.task : ''}
+        <b>心跳</b> ${hb}${d.task ? '　<b>任务</b> '+escapeHtml(d.task) : ''}
       </div>
       ${d.cpu != null ? `<div class="meta">CPU ${d.cpu.toFixed(0)}%</div><div class="bar"><i style="width:${d.cpu}%"></i></div>` : ''}
       ${d.mem != null ? `<div class="meta">内存 ${d.mem.toFixed(0)}%</div><div class="bar"><i style="width:${d.mem}%"></i></div>` : ''}
@@ -90,7 +151,24 @@ function render() {
         <button onclick="power('${d.id}','status')">查状态</button>
       </div>
     </div>`;
-  }).join('') || '<p style="color:var(--fg3)">还没有设备，先把 config/devices.example.yaml 复制为 devices.yaml 并填写。</p>';
+  }).join('') || emptyHint();
+}
+
+function emptyHint() {
+  return '<p style="color:var(--fg3)">还没有设备，先把 config/devices.example.yaml 复制为 devices.yaml 并填写。</p>';
+}
+
+/* ---------- 共用：统计 + 任务流 + 设备下拉 ---------- */
+function render() {
+  const devs = state.devices;
+  document.getElementById('sTotal').textContent = devs.length;
+  document.getElementById('sOnline').textContent = devs.filter(d => d.agent === 'online').length;
+  document.getElementById('sOff').textContent = devs.filter(d => d.agent === 'offline').length;
+  document.getElementById('sBusy').textContent = devs.filter(d => d.agent === 'busy').length;
+  document.getElementById('sTask').textContent = state.tasks.length;
+
+  renderWall();
+  renderDeck();
 
   const sel = document.getElementById('taskDevice');
   const cur = sel.value;
@@ -111,5 +189,7 @@ function render() {
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+function escapeAttr(s) { return escapeHtml(s); }
 
+switchView(location.hash === '#deck' ? 'deck' : 'wall');   // 支持 #deck / #wall 直达视图
 connect();
