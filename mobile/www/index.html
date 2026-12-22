@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>智能体中控台</title>
+<style>
+:root{--bg:#0b1020;--teal:#4fd1c5;--violet:#b69bff;--tx:#e8edf7;--mut:#93a0b8}
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+body{min-height:100vh;background:radial-gradient(1200px 600px at 50% -10%,rgba(79,209,197,.12),transparent),var(--bg);color:var(--tx);display:flex;align-items:center;justify-content:center;padding:24px}
+.box{width:100%;max-width:420px;text-align:center}
+.logo{font-size:52px}
+h1{font-size:22px;margin:14px 0 6px}
+p{color:var(--mut);font-size:13.5px;margin-bottom:26px}
+input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:var(--tx);font-size:15px;outline:none;text-align:center}
+input:focus{border-color:var(--teal)}
+button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;background:linear-gradient(90deg,var(--teal),var(--violet));color:#08121f;font-size:16px;font-weight:700}
+button:active{opacity:.85}
+.tip{margin-top:18px;font-size:12px;color:var(--mut);line-height:1.8}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo">⚡</div>
+  <h1>智能体中控台</h1>
+  <p>首次使用：填一次中控机地址，以后自动连接</p>
+  <input id="url" type="url" inputmode="url" placeholder="http://192.168.1.10:8000" autocomplete="off">
+  <button onclick="go()">连 接</button>
+  <div class="tip">地址填中控台网页版的地址<br>与手机需在同一 Wi-Fi / Tailscale 内网</div>
+</div>
+<script>
+const K='zkt_server_url';
+const saved=localStorage.getItem(K);
+if(saved){location.href=saved;}
+function go(){
+  let u=document.getElementById('url').value.trim();
+  if(!u)return alert('请填写中控台地址');
+  if(!/^https?:\/\//.test(u))u='http://'+u;
+  localStorage.setItem(K,u);
+  location.href=u;
+}
+</script>
+</body>
+</html>

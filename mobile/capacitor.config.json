@@ -1,0 +1,9 @@
+{
+  "appId": "com.zhongkongtai.console",
+  "appName": "智能体中控台",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": true,
+    "allowNavigation": ["*"]
+  }
+}
