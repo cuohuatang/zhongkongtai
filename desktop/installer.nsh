@@ -16,12 +16,12 @@
     ${EndIf}
   ${EndIf}
 
-  ; ---- 没有 Python 就自动下载安装（带依赖静默模式） ----
+  ; ---- 没有 Python 就自动下载安装（用系统 PowerShell 下载） ----
   ${If} $R9 == ""
     DetailPrint "未检测到 Python，开始自动下载（约 25MB）…"
-    INetC::Download /SILENT "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe" "$PLUGINSDIR\py-setup.exe"
+    nsExec::ExecToLog `powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' -OutFile '$PLUGINSDIR\py-setup.exe'"`
     Pop $0
-    ${If} $0 == "OK"
+    ${If} ${FileExists} "$PLUGINSDIR\py-setup.exe"
       DetailPrint "正在静默安装 Python（约 1 分钟）…"
       ExecWait '"$PLUGINSDIR\py-setup.exe" /quiet InstallAllUsers=0 PrependPath=1 TargetDir="$INSTDIR\Python"'
       ${If} ${FileExists} "$INSTDIR\Python\python.exe"

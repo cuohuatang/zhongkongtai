@@ -15,7 +15,8 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "include": "installer.nsh"
     },
     "extraResources": [
       {
@@ -36,8 +37,7 @@
         "from": "console-service.bat",
         "to": "."
       }
-    ],
-    "include": "installer.nsh"
+    ]
   },
   "devDependencies": {
     "electron": "^28.0.0",
