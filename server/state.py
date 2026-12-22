@@ -1,0 +1,137 @@
+"""全局状态 + 实时事件广播（供 UI 通过 WebSocket/SSE 订阅）。"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+from .models import (
+    DeviceConfig, DeviceRuntime, Heartbeat, PowerState, AgentState,
+    Task, TaskCreate, TaskState,
+)
+
+
+class Hub:
+    """中控台的内存状态中心。单进程 V0.01 足够；后续可换 Redis。"""
+
+    def __init__(self, devices: list[DeviceConfig], power_api: dict):
+        self.power_api = power_api
+        self.devices: dict[str, DeviceRuntime] = {
+            d.id: DeviceRuntime(cfg=d) for d in devices
+        }
+        self.tasks: dict[str, Task] = {}
+        self.subscribers: set[asyncio.Queue] = set()
+        self.heartbeat_timeout = 45  # 秒，超过则判定 Agent 离线
+
+    # ---------- 设备 ----------
+    def add_device(self, cfg: DeviceConfig) -> None:
+        self.devices[cfg.id] = DeviceRuntime(cfg=cfg)
+        self.broadcast_sync({"type": "device_added", "device": cfg.id})
+
+    def remove_device(self, device_id: str) -> bool:
+        if device_id in self.devices:
+            del self.devices[device_id]
+            self.broadcast_sync({"type": "device_removed", "device": device_id})
+            return True
+        return False
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "type": "snapshot",
+            "devices": [rt.to_ws() for rt in self.devices.values()],
+            "tasks": [t.to_ws() for t in list(self.tasks.values())[-50:]],
+        }
+
+    def heartbeat(self, hb: Heartbeat) -> bool:
+        rt = self.devices.get(hb.device_id)
+        if not rt:
+            return False
+        rt.last_heartbeat = hb.ts or datetime.now()
+        rt.cpu_percent = hb.cpu_percent
+        rt.mem_percent = hb.mem_percent
+        if rt.power in (PowerState.OFF, PowerState.UNKNOWN, PowerState.BOOTING):
+            rt.power = PowerState.ON  # 心跳即证明已开机上线
+        rt.agent = AgentState.BUSY if hb.task_id else AgentState.ONLINE
+        rt.note = ""
+        self.broadcast_sync({"type": "device", "device": rt.to_ws()})
+        return True
+
+    def sweep_offline(self) -> None:
+        """定时扫描：心跳超时 → Agent 离线。"""
+        now = datetime.now()
+        for rt in self.devices.values():
+            if rt.last_heartbeat is None:
+                continue
+            if now - rt.last_heartbeat > timedelta(seconds=self.heartbeat_timeout):
+                if rt.agent != AgentState.OFFLINE:
+                    rt.agent = AgentState.OFFLINE
+                    if rt.power == PowerState.ON:
+                        rt.power = PowerState.OFF
+                    self.broadcast_sync({"type": "device", "device": rt.to_ws()})
+
+    # ---------- 任务 ----------
+    def create_task(self, data: TaskCreate) -> Task:
+        task = Task(
+            id=uuid.uuid4().hex[:8],
+            device_id=data.device_id,
+            title=data.title,
+            command=data.command,
+            via=data.via,
+            require_approval=data.require_approval,
+        )
+        self.tasks[task.id] = task
+        self.broadcast_sync({"type": "task", "task": task.to_ws()})
+        return task
+
+    def approve_task(self, task_id: str) -> bool:
+        t = self.tasks.get(task_id)
+        if not t or t.state != TaskState.PENDING:
+            return False
+        t.state = TaskState.APPROVED
+        self.broadcast_sync({"type": "task", "task": t.to_ws()})
+        return True
+
+    def pending_commands(self, device_id: str) -> list[dict[str, Any]]:
+        """Agent 轮询：取该设备已批准、待执行的任务。"""
+        out = []
+        for t in self.tasks.values():
+            if t.device_id == device_id and t.state == TaskState.APPROVED:
+                out.append({
+                    "id": t.id, "title": t.title, "command": t.command, "via": t.via,
+                })
+                t.state = TaskState.RUNNING
+                if device_id in self.devices:
+                    self.devices[device_id].current_task = t.id
+                    self.broadcast_sync({"type": "device", "device": self.devices[device_id].to_ws()})
+                self.broadcast_sync({"type": "task", "task": t.to_ws()})
+        return out
+
+    def finish_task(self, task_id: str, ok: bool, result: str) -> bool:
+        t = self.tasks.get(task_id)
+        if not t:
+            return False
+        t.state = TaskState.DONE if ok else TaskState.FAILED
+        t.result = result[:2000]
+        t.finished_at = datetime.now()
+        if t.device_id in self.devices:
+            self.devices[t.device_id].current_task = None
+            self.broadcast_sync({"type": "device", "device": self.devices[t.device_id].to_ws()})
+        self.broadcast_sync({"type": "task", "task": t.to_ws()})
+        return True
+
+    # ---------- 广播 ----------
+    def subscribe(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue(maxsize=200)
+        self.subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        self.subscribers.discard(q)
+
+    def broadcast_sync(self, payload: dict[str, Any]) -> None:
+        for q in list(self.subscribers):
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass

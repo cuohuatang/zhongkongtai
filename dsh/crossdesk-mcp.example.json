@@ -1,0 +1,12 @@
+{
+  "_comment": "Codex / Claude Code 手动注册 CrossDesk MCP 的示例。DSH 用户请改用插件包安装，见 README.md。把路径替换为你的实际绝对路径。",
+  "mcpServers": {
+    "crossdesk": {
+      "command": "/absolute/path/to/node",
+      "args": [
+        "/absolute/path/to/crossdesk-mcp/node_modules/@chunkdash/crossdesk-mcp/dist/main.js",
+        "serve", "--stdio", "--panel=browser", "--browser-launch=host"
+      ]
+    }
+  }
+}

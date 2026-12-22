@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能体中控台 · V0.01</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">⚡ 智能体中控台 <span class="ver">V0.01</span></div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
+  <button class="pw" id="pwBtn" onclick="setPassword()">🔑 口令</button>
+</header>
+
+<main>
+  <section class="stats">
+    <div class="stat"><b id="sTotal">0</b><small>设备总数</small></div>
+    <div class="stat"><b id="sOnline" style="color:var(--green)">0</b><small>在线</small></div>
+    <div class="stat"><b id="sOff" style="color:var(--fg3)">0</b><small>离线</small></div>
+    <div class="stat"><b id="sBusy" style="color:var(--amber)">0</b><small>忙碌</small></div>
+    <div class="stat"><b id="sTask">0</b><small>任务</small></div>
+  </section>
+
+  <h2 class="sec-title">设备墙 <small>实时状态 · 点击卡片操控</small></h2>
+  <div class="grid" id="deviceGrid"></div>
+
+  <h2 class="sec-title">任务流 <small>下发任务 · 敏感操作需审批</small></h2>
+  <div class="taskbar">
+    <select id="taskDevice"></select>
+    <select id="taskVia">
+      <option value="agent">Agent 执行</option>
+      <option value="dsh">DSH 智能体</option>
+    </select>
+    <input id="taskTitle" placeholder="任务名称，如：抓取竞品价格">
+    <input id="taskCmd" placeholder="命令（可留空，交给 DSH/CrossDesk）">
+    <label class="chk"><input type="checkbox" id="taskApproval" checked> 需审批</label>
+    <button class="primary" onclick="submitTask()">下发任务</button>
+  </div>
+  <div id="taskList" class="tasklist"></div>
+
+  <footer>
+    底座：DSH (DeepSeek Harness) · 远控：CrossDesk MCP · 开机：微联云开机卡 · 组网：Tailscale
+  </footer>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

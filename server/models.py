@@ -1,0 +1,112 @@
+"""数据模型：设备、任务、心跳。"""
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Any, Optional
+
+from pydantic import BaseModel, Field
+
+
+class PowerState(str, Enum):
+    UNKNOWN = "unknown"
+    ON = "on"
+    OFF = "off"
+    BOOTING = "booting"     # 已下发开机，等待上线
+    SHUTTING_DOWN = "shutting_down"
+    ERROR = "error"
+
+
+class AgentState(str, Enum):
+    ONLINE = "online"       # 心跳正常
+    OFFLINE = "offline"     # 心跳超时
+    BUSY = "busy"           # 正在执行任务
+
+
+class DeviceConfig(BaseModel):
+    id: str
+    name: str
+    os: str = "win10"
+    role: str = "worker"
+    always_on: bool = False
+    token_env: str = ""
+    mac: Optional[str] = None
+    ip: Optional[str] = None
+    agent_port: int = 9100
+
+
+class DeviceRuntime(BaseModel):
+    """某台设备的实时状态，UI 直接消费这个。"""
+    cfg: DeviceConfig
+    power: PowerState = PowerState.UNKNOWN
+    agent: AgentState = AgentState.OFFLINE
+    last_heartbeat: Optional[datetime] = None
+    cpu_percent: Optional[float] = None
+    mem_percent: Optional[float] = None
+    current_task: Optional[str] = None
+    note: str = ""
+
+    def to_ws(self) -> dict[str, Any]:
+        return {
+            "id": self.cfg.id,
+            "name": self.cfg.name,
+            "os": self.cfg.os,
+            "role": self.cfg.role,
+            "power": self.power.value,
+            "agent": self.agent.value,
+            "last_heartbeat": self.last_heartbeat.isoformat() if self.last_heartbeat else None,
+            "cpu": self.cpu_percent,
+            "mem": self.mem_percent,
+            "task": self.current_task,
+            "note": self.note,
+        }
+
+
+class Heartbeat(BaseModel):
+    device_id: str
+    cpu_percent: Optional[float] = None
+    mem_percent: Optional[float] = None
+    task_id: Optional[str] = None
+    ts: Optional[datetime] = None
+
+
+class TaskCreate(BaseModel):
+    device_id: str
+    title: str
+    command: str = ""          # 交给 Agent 执行的命令/脚本；为空则由 DSH/CrossDesk MCP 接管
+    via: str = "agent"         # agent | dsh   —— dsh 表示交给 DSH 智能体底座
+    require_approval: bool = True
+
+
+class TaskState(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    REJECTED = "rejected"
+
+
+class Task(BaseModel):
+    id: str
+    device_id: str
+    title: str
+    command: str = ""
+    via: str = "agent"
+    require_approval: bool = True
+    state: TaskState = TaskState.PENDING
+    created_at: datetime = Field(default_factory=datetime.now)
+    finished_at: Optional[datetime] = None
+    result: str = ""
+
+    def to_ws(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "device_id": self.device_id,
+            "title": self.title,
+            "via": self.via,
+            "state": self.state.value,
+            "require_approval": self.require_approval,
+            "created_at": self.created_at.isoformat(),
+            "result": self.result,
+        }

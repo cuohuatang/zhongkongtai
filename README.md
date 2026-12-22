@@ -1,0 +1,100 @@
+# 智能体中控台（zhongkongtai）
+
+> 把多台闲置电脑组成一支听你指挥的 AI 员工队 —— 一人公司的中控台。
+> 版本：**V0.01**
+
+## 特性
+
+- ✅ **无限扩展**：设备在 `config/devices.yaml` 里声明，追加条目即可，数量无上限；支持运行时热添加/移除。
+- ✅ **实时状态**：WebSocket 推送，UI 实时显示每台电脑的电源状态、在线/离线、CPU/内存、当前任务。
+- ✅ **远程开关机**：封装微联云开机卡 HTTP API，开机失败自动用 WOL（魔术包）兜底。
+- ✅ **双执行通道**：轻量任务走设备端 Agent 执行命令行；复杂桌面操作走 **DSH 智能体底座 + CrossDesk MCP**。
+- ✅ **敏感任务审批**：任务可标记"需审批"，人工确认后才下发。
+- ✅ **手机可用**：响应式 Web 界面，手机浏览器/Tailscale 内网访问即可遥控。
+
+## 架构
+
+```
+手机/网页 ──WebSocket──> 中控台 FastAPI ──开机卡API/WOL──> 各电脑电源
+                              │
+                              ├──心跳/任务──> 设备端 Agent（命令行任务）
+                              └──via=dsh──> DSH 底座 ──MCP──> CrossDesk ──> 目标机桌面
+```
+
+详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 快速开始
+
+### 1. 安装依赖
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. 配置
+
+```bash
+cp .env.example .env              # 填开机卡 token、访问口令
+cp config/devices.example.yaml config/devices.yaml   # 填设备清单
+```
+
+编辑 `.env`：把每台开机卡的 token 填进对应变量；设置一个强 `CONSOLE_PASSWORD`。
+编辑 `config/devices.yaml`：按格式列出你的电脑；**要加更多电脑就继续往下追加条目**。
+
+> ⚠️ token 只放在 `.env`，不要写进 devices.yaml，也不要提交（已被 .gitignore 忽略）。
+
+### 3. 启动中控台（在 1 号中控机上）
+
+```bash
+python -m server.main
+# 打开 http://<中控机IP>:8000
+```
+
+### 4. 在每台工作机上启动 Agent
+
+```bash
+pip install -r agent/requirements.txt
+python agent/agent.py --server http://<中控机IP>:8000 --id pc2
+```
+
+### 5. （可选）启用 DSH 智能体通道
+
+见 [dsh/README.md](dsh/README.md)。装上 DSH Desktop + CrossDesk MCP 插件后，
+任务选 `DSH 智能体` 即可让 AI 操作远端桌面。
+
+## API 一览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/state` | 全部设备与任务快照 |
+| WS | `/ws` | 实时状态推送 |
+| POST | `/api/device/{id}/power/{on\|off\|reboot\|status}` | 电源控制 |
+| POST | `/api/device/add` | 动态添加设备 |
+| DELETE | `/api/device/{id}` | 移除设备 |
+| POST | `/api/agent/heartbeat` | Agent 心跳上报 |
+| POST | `/api/task` | 下发任务 |
+| POST | `/api/task/{id}/approve` | 审批任务 |
+| GET | `/api/task/pending/{id}` | Agent 取待执行任务 |
+| POST | `/api/task/{id}/result` | Agent 回传结果 |
+| GET | `/api/dsh/status` | DSH 底座状态 |
+
+## 安全说明
+
+- 访问口令保护控制面板；开机卡 token 存 `.env`，不进代码库。
+- 敏感任务默认需人工审批。
+- 建议全程在 Tailscale 虚拟内网内访问，不把 8000 端口暴露到公网。
+
+## 开源组件
+
+| 用途 | 项目 | 许可 |
+|---|---|---|
+| 智能体底座 | DeepSeek Harness (DSH) | 开源 |
+| 远端桌面/MCP | CrossDesk | GPL-3.0-only |
+| 远控兜底 | RustDesk | AGPL-3.0 |
+| 组网 | Tailscale | BSD-3 |
+| 开机 | 微联云开机卡 HTTP API | — |
+| Web 框架 | FastAPI | MIT |
+
+## 版本
+
+- **V0.01**（2026-12-22）：首个可运行版本 —— 设备墙实时监控、开关机、WOL 兜底、任务流与审批、DSH 底座集成骨架。

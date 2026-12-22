@@ -1,0 +1,44 @@
+# 复制为 devices.yaml 后填写真实设备信息。此文件会被 git 忽略。
+# 「无限扩展」：往下追加条目即可，数量无上限；server 启动和热重载时自动读取。
+
+devices:
+  - id: pc1
+    name: "1号机-中控"
+    os: ubuntu
+    role: controller          # controller=中控常开 / worker=工作机 / model=模型机
+    always_on: true
+    token_env: POWER_TOKEN_1  # 开机卡 token 从 .env 的同名变量读取，不写明文
+    mac: "AA:BB:CC:DD:EE:01"  # 网卡 MAC，用于 WOL 兜底唤醒
+    ip: "192.168.1.11"        # 内网 IP（Tailscale 填 100.x.x.x）
+    agent_port: 9100          # 该机 Agent 监听端口
+
+  - id: pc2
+    name: "2号机-干活"
+    os: win11
+    role: worker
+    always_on: false
+    token_env: POWER_TOKEN_2
+    mac: "AA:BB:CC:DD:EE:02"
+    ip: "192.168.1.12"
+    agent_port: 9100
+
+  # 要加更多电脑，按上面格式继续追加即可，例如：
+  # - id: pc6
+  #   name: "6号机-新加的"
+  #   os: win10
+  #   role: worker
+  #   always_on: false
+  #   token_env: POWER_TOKEN_6
+  #   mac: "AA:BB:CC:DD:EE:06"
+  #   ip: "192.168.1.16"
+  #   agent_port: 9100
+
+# 开机卡 HTTP API（微联云）
+power_api:
+  base_url: "https://open.iot.vlinkc.com/device/control"
+  actions:
+    on: "on"           # 开机；若你的卡实际参数不同，改这里
+    off: "off"         # 关机
+    reboot: "reboot"   # 重启
+    status: "status"   # 状态查询
+  timeout_seconds: 10
