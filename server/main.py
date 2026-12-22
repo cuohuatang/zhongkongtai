@@ -275,14 +275,16 @@ def deploy_plugin(payload: dict, password: str | None = None):
     if not plugin:
         raise HTTPException(404, "插件不存在")
 
-    command = plugins.install_command(plugin, path)
-    if not command or "无需安装" in command:
-        raise HTTPException(400, "该插件无需下发安装命令")
-
     made = []
+    commands: dict[str, str] = {}
     for dev_id in device_ids:
         if dev_id not in hub.devices:
             continue
+        dev_os = getattr(hub.devices[dev_id].cfg, "os", "") or ""
+        command = plugins.install_command(plugin, path, os_name=dev_os)
+        if not command or "无需安装" in command:
+            continue
+        commands[dev_id] = command
         task = hub.create_task(TaskCreate(
             device_id=dev_id,
             title=f"安装插件：{plugin.get('name', key)}",
@@ -293,7 +295,7 @@ def deploy_plugin(payload: dict, password: str | None = None):
         hub.approve_task(task.id)     # 免审批直接放行，Agent 可立即领取
         made.append(task.id)
 
-    return {"ok": True, "command": command, "task_ids": made, "count": len(made)}
+    return {"ok": True, "commands": commands, "task_ids": made, "count": len(made)}
 
 
 # ---------- 静态页面 / PWA ----------

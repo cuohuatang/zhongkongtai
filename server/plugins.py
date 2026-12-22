@@ -29,6 +29,19 @@ BUILTIN: list[dict[str, Any]] = [
         "hint": "内置插件，通常在 DSH 面板开启；MCP 方式用 --profile cua-mcp",
     },
     {
+        "key": "freefall",
+        "name": "Freefall 驾驶员（语音+看屏+自动操作）",
+        "kind": "agent",
+        "desc": "开源桌面驾驶员（MIT）：说话/文字指令 → 看屏幕 → 自动点击输入滚动；支持 DeepSeek/OpenAI/本地 Ollama，自带 MCP 服务",
+        "install_os": {
+            "windows": "powershell -NoProfile -Command \"[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest 'https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-windows-x64.msi' -OutFile $env:TEMP\\freefall.msi; Start-Process msiexec -ArgumentList '/i',$env:TEMP\\freefall.msi,'/qn' -Wait; Remove-Item $env:TEMP\\freefall.msi\"",
+            "linux": "curl -fL https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-linux-x86_64.AppImage -o /usr/local/bin/freefall && chmod +x /usr/local/bin/freefall && echo 'freefall 已安装到 /usr/local/bin/freefall'",
+            "ubuntu": "curl -fL https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-linux-x86_64.AppImage -o /usr/local/bin/freefall && chmod +x /usr/local/bin/freefall && echo 'freefall 已安装到 /usr/local/bin/freefall'",
+        },
+        "install": "curl -fL https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-linux-x86_64.AppImage -o /usr/local/bin/freefall && chmod +x /usr/local/bin/freefall",
+        "hint": "自动按设备系统下对应安装包（Win=MSI 静默安装，Linux=AppImage）；装完需在各设备配置模型 Key（支持 DeepSeek），敏感操作默认先确认",
+    },
+    {
         "key": "voice-webspeech",
         "name": "语音入口（浏览器语音识别）",
         "kind": "skill",
@@ -55,9 +68,20 @@ def catalog(extra: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     return out
 
 
-def install_command(plugin: dict[str, Any], path: str = "") -> str:
-    """生成安装命令：把 {path} 占位符替换成用户提供的路径。"""
-    cmd = str(plugin.get("install", ""))
+def install_command(plugin: dict[str, Any], path: str = "", os_name: str = "") -> str:
+    """生成安装命令：替换 {path} 占位符；有按系统区分的命令时按 os_name 选择。"""
+    os_map = plugin.get("install_os")
+    if isinstance(os_map, dict) and os_name:
+        os_key = str(os_name).strip().lower()
+        # ubuntu/windows 直接命中；其余归为 linux / windows
+        if os_key in os_map:
+            cmd = str(os_map[os_key])
+        elif "win" in os_key:
+            cmd = str(os_map.get("windows", os_map.get("linux", "")))
+        else:
+            cmd = str(os_map.get("linux", os_map.get("windows", "")))
+    else:
+        cmd = str(plugin.get("install", ""))
     if path:
         cmd = cmd.replace("{path}", path.strip())
     return cmd
