@@ -92,10 +92,10 @@ git archive HEAD | tar -x -C "$BUILD"
   && rm -rf dist \
   && { WINEDEBUG=-all npx electron-builder --win --x64 --publish never >/tmp/zk-win-build.log 2>&1 \
        || { echo "Win 首次构建失败，重试一次…"; WINEDEBUG=-all npx electron-builder --win --x64 --publish never >/tmp/zk-win-build.log 2>&1; }; })
-if [ -s /tmp/zk-win-build.log ] && ! ls "$BUILD"/dist/*.exe >/dev/null 2>&1; then
+if [ -s /tmp/zk-win-build.log ] && ! ls "$BUILD"/desktop/dist/*.exe >/dev/null 2>&1; then
   tail -30 /tmp/zk-win-build.log
 fi
-SETUP=$(ls "$BUILD"/dist/*.exe 2>/dev/null | head -1)
+SETUP=$(ls "$BUILD"/desktop/dist/*.exe 2>/dev/null | head -1)
 [ -n "$SETUP" ] || { echo "Win 安装包未生成" >&2; exit 1; }
 
 echo "== [5/7] 构建 DSH-Go Flutter arm64 APK =="
