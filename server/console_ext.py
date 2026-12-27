@@ -19,7 +19,7 @@ import yaml
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from . import computer_use, config_store, fleet_state
+from . import bot_hub, computer_use, config_store, fleet_state
 from .config import ENV_PATH, ROOT
 from .models import Heartbeat, TaskCreate
 
@@ -67,6 +67,10 @@ DEFAULTS: dict[str, Any] = {
     "computer_use_auto": True,
     "max_concurrent": 8,                # 全局并发上限（1~50）
     "screen_on_demand": True,           # 按需推屏：有人看才高频上报
+    # V0.1.3：BOT 中枢（调度员 + 群聊 + 设备 Agent 绑定）
+    "bot_mode": "dispatcher",           # dispatcher（调度员单线）| group（群聊协作）
+    "bot_require_approval": False,      # BOT 分派到设备是否需要人工批准
+    "bot_watchdog_enabled": True,       # 看门狗巡检开关
 }
 
 
@@ -168,6 +172,7 @@ def get_ext(password: str | None = None):
                      for did, f in _FRAMES.items() if time.time() - f["ts"] < 10},
         },
         "computer_use": computer_use.status(),
+        "bots": bot_hub.summary(),
         "diag": _diagnostics(env),
     }
 
@@ -195,9 +200,18 @@ def _diagnostics(env: dict[str, str]) -> dict[str, Any]:
          "msg": f"并发上限 {fleet_state.get_config()['max_concurrent']} · "
                 + ("按需推屏已启用" if fleet_state.get_config()["screen_on_demand"] else "持续推屏")
                 + f" · 轨迹 {fleet_state.fleet.summary()['traces']} 条"},
+        {"name": "BOT 中枢（V0.1.3）", "ok": True, "msg": _bot_diag()},
     ]
     return {"checks": checks, "devices": len(devs), "agents_online": online_agents,
             "live_frames": live_frames, "cloud_links": len(cl["links"]), "cloud_online": cloud_online}
+
+
+def _bot_diag() -> str:
+    s = bot_hub.summary()
+    bound = f"绑定设备 {s['bound_devices']} 台" if s["bound_devices"] else "未绑定设备"
+    tasks = "、".join(f"{k} {v}" for k, v in s["tasks"].items()) if s["tasks"] else "暂无任务"
+    return (f"调度员+群聊双形态 · {s['bots']} 个 BOT · {s['groups']} 个群 · "
+            f"{bound} · 看门狗 {s['watchdog_interval'] // 60} 分钟 · 任务：{tasks}")
 
 
 # ---------- 配置备份与恢复（不含密钥） ----------
@@ -206,7 +220,7 @@ def export_backup(password: str | None = None):
     _auth(password)
     from . import cloud_links
     return {
-        "ok": True, "version": "V0.1.2", "config": load_console(),
+        "ok": True, "version": "V0.1.3", "config": load_console(),
         "cloud_links": [_sanitize_cloud(x) for x in cloud_links._load()["links"]],
     }
 

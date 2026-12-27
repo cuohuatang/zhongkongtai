@@ -1,0 +1,90 @@
+import type {GovernanceActions} from "../proactive/GovernancePanel.js";
+import type {FeedbackWorkspaceActions} from "../proactive/feedback-api.js";
+import type {ResponsibilityActions} from "../proactive/ResponsibilityPanel.js";
+import type { ProactiveActions } from '../proactive/SuggestionPanel.js';
+import type { ProactiveWorkSource } from '../proactive/work-state.js';
+import type { FollowUpSource } from '../proactive/follow-up-state.js';
+import type { BotKey } from '../../shared/identity.js';
+import type { ModelActions } from '../model-catalog-state.js';
+import type { MessageActions } from '../components/MessageOverview.js';
+import type { BackgroundActions } from '../background-work-state.js';
+import type { SupergroupSettingsSource } from '../supergroup-settings.js';
+import type { WorkspaceActions } from '../workspace-state.js';
+import type { GroupActions } from '../groups-state.js';
+import type { TownActions } from '../town-state.js';
+import type { CollaborationActions } from '../collaboration-state.js';
+import type { IntegrationActions } from '../integrations-state.js';
+import type { RoutineActions } from '../automation-state.js';
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { Context } from '@deepseek-ai/cordis';
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { BotCreateInput, BotPatch, BotRecord, BotRemoveOptions } from '../../shared/schema.js';
+import type { ActivityCatalog } from '../activity-state.js';
+import type { MemoryPanelProps } from '../components/MemoryPanel.js';
+import type { BotDetailSource } from '../detail-state.js';
+import type { BotCatalog } from '../state.js';
+import type { ChatLauncherActions } from '../chat-launcher.js';
+import type { BotsPageNavigation } from './page-navigation.js';
+
+import type { TaskSupportActions } from '../task-support.js';
+import type { PendingWorkSource, NativeStatusHook } from '../pending-work.js';
+
+export interface BotsPageInjected extends ChatLauncherActions {
+  /** Open only this Bot incarnation; stale directory rows must never open a replacement Bot. */
+  onStartExact?(bot: Pick<BotRecord, 'id' | 'createdAt'>, signal?: AbortSignal): Promise<void>;
+  supergroupSettings?: SupergroupSettingsSource;
+  proactive?: ProactiveActions;
+  proactiveWork?: ProactiveWorkSource;
+  openPendingTask?(target: import('../task-support.js').TaskOrigin): Promise<void>;
+  taskSupport?: TaskSupportActions;
+  pendingWork?: PendingWorkSource;
+  followUp?: FollowUpSource;
+  onOpenFollowUpWork?(owner: BotKey, id: string): void;
+  onReadFileLocations?(owner: BotKey): Promise<import('../../shared/capabilities-contract.js').BotFileLocations>;
+  proactiveGovernance?:GovernanceActions;
+  proactiveFeedback?:FeedbackWorkspaceActions;
+  proactiveResponsibilities?:ResponsibilityActions;
+  pageNavigation?: BotsPageNavigation;
+  models?: ModelActions;
+  materialsWorkspace?: import('../components/BotMaterialsWorkspace.js').MaterialsWorkspaceActions;
+  background?: BackgroundActions;
+  messages?: MessageActions;
+  management?: WorkspaceActions;
+  groups?: GroupActions;
+  town?: TownActions;
+  routines?: RoutineActions;
+  integrations?: IntegrationActions;
+  collaboration?: CollaborationActions;
+  hooks: {
+    catalog: Pick<BotCatalog, 'getSnapshot' | 'subscribe'>;
+    activity: Pick<ActivityCatalog, 'getSnapshot' | 'subscribe'>;
+    workspaceCatalog: Context['workspaces']['list'];
+    sessionCatalog: ObservableSnapshot<SessionListState>;
+    botDetail: Pick<BotDetailSource, 'getSnapshot' | 'subscribe'>;
+  };
+  onOpenSession(id: string, signal?: AbortSignal): Promise<void>;
+  onDetailConsumed(requestId: number): void;
+  onCountMemories(id: string): Promise<number | { count: number; token?: string }>;
+  createMemoryPanel(id: string): Omit<MemoryPanelProps, 'bot' | 't'> & { dispose(): void };
+  onRefresh(): Promise<void>;
+  getCatalogSnapshot?: BotCatalog['getSnapshot'];
+  isCatalogRefreshing?: () => boolean;
+  onPollInterval(value: number): void;
+  onInstallBuiltin?(input: import('../../shared/schema.js').InstallBuiltin): Promise<void>;
+  onCreate(input: BotCreateInput): Promise<void>;
+  onCreateForChat?(input: BotCreateInput, operationId: string, language: 'en' | 'zh'): Promise<Pick<BotRecord, 'id' | 'createdAt'>>;
+  onStartCreated?(id: string, operationId: string, signal?: AbortSignal): Promise<void>;
+  onEditPersona?(bot: BotRecord): Promise<void>;
+  onUpdate(id: string, input: BotPatch): Promise<void>;
+  onDuplicate(id: string, newId: string): Promise<void>;
+  onDelete(id: string, options: BotRemoveOptions & {
+    deleteSession: boolean; expectedCreatedAt: number; expectedUpdatedAt: number;
+  }): Promise<void>;
+  onEnsureHome(id: string): Promise<string>;
+  onEnsureBotsWorkspace(): Promise<string>;
+  onPickDirectory?: () => Promise<string | null>;
+}
+export type BotsPageProps = InjectFace<BotsPageInjected> & PropsLocale<'dsh-bot'> & { useSessionStatus?: NativeStatusHook };
+export type Dialog = { kind: 'create' } | { kind: 'edit' | 'duplicate' | 'memory'; bot: BotRecord }
+  | { kind: 'delete'; bot: BotRecord; sessionBlocked?: boolean; homeReview?: 'blocked' | { path: string; token: string } };

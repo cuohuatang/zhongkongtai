@@ -112,6 +112,8 @@ function connect() {
     else if (msg.type === 'cloud_link') { loadCloudLinks(); }
     else if (msg.type === 'cloud_relay') { /* 云端中继心跳，状态由 cloud_link 驱动 */ }
     else if (msg.type === 'update') { onUpdateEvent(msg); }
+    else if (msg.type === 'bot_watchdog') { botOnWatchdog(msg); }
+    else if (msg.type === 'bot_dispatch') { botTasksLoaded = false; if (botMode !== 'chat') botLoadTasks(true); }
     render();
   };
 }
@@ -440,7 +442,7 @@ async function loadPlugins() {
       <div class="cfg-item plugin-item">
         <div class="row1">
           <span class="pname">${escapeHtml(pl.name)}</span>
-          <span class="kind ${pl.kind === 'skill' ? 'skill' : ''}">${({mcp:'MCP',agent:'驾驶员',tool:'工具',skill:'Skill'})[pl.kind] || '插件'}</span>
+          <span class="kind ${pl.kind === 'skill' ? 'skill' : ''}">${({mcp:'MCP',agent:'驾驶员',tool:'工具',skill:'Skill',bot:'BOT'})[pl.kind] || '插件'}</span>
         </div>
         <div class="pdesc">${escapeHtml(pl.desc)}</div>
         <div class="prow">
@@ -1156,6 +1158,9 @@ async function saveSettings() {
   const extPayload = {
     current_model: (xExt && xExt.config && xExt.config.current_model) || model || '',
     permission_mode: document.getElementById('cfgPerm') ? document.getElementById('cfgPerm').value : 'confirm',
+    bot_mode: document.getElementById('botCfgMode') ? document.getElementById('botCfgMode').value : undefined,
+    bot_require_approval: document.getElementById('botCfgApproval') ? document.getElementById('botCfgApproval').value === 'confirm' : undefined,
+    bot_watchdog_enabled: document.getElementById('botCfgWatchdog') ? document.getElementById('botCfgWatchdog').checked : undefined,
   };
   const pkeyEl = document.querySelector('[data-pkey]');
   if (pkeyEl && pkeyEl.value.trim()) {
@@ -1190,7 +1195,7 @@ async function saveSettings() {
 const SET_GROUPS = [
   { g: '常规与外观', items: [['appearance', '外观与主题'], ['qr', '手机遥控 · 扫码连接'], ['voice', '语音入口']] },
   { g: '设备与远控', items: [['devices', '设备与开机卡 token'], ['cross', 'CrossDesk MCP 原生远控'], ['rustdesk', 'RustDesk 原生远控'], ['remote', '实时桌面 · 真画面 Agent'], ['cloud', '云服务器连接']] },
-  { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['engines', '电脑操作引擎（Cua + Playwright）'], ['perms', '权限与审批策略']] },
+  { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['bots', 'BOT 团队（调度员 + 群聊）'], ['engines', '电脑操作引擎（Cua + Playwright）'], ['perms', '权限与审批策略']] },
   { g: '扩展市场', items: [['market', '插件市场'], ['skills', 'Skill 市场']] },
   { g: '系统与安全', items: [['security', '访问口令与安全'], ['network', '网络与 Tailscale'], ['about', '在线更新 · 备份诊断']] },
 ];
@@ -1233,6 +1238,7 @@ function switchSetPage(pg) {
   if (setPage === 'models' || setPage === 'dsh') loadModelHub();
   if (setPage === 'cross' || setPage === 'rustdesk') loadRemoteNative();
   if (setPage === 'engines') loadComputerUse();
+  if (setPage === 'bots') loadBotSettings();
 }
 
 /* ---------- V0.1.2 方案 A 电脑操作引擎（Cua Driver + Playwright MCP）---------- */
@@ -2193,4 +2199,270 @@ async function openNativeUri(vendor, did) {
     xToast('已复制原生连接地址，正在拉起客户端…');
     window.open(d.uri, '_blank');
   } catch (e) { xToast('拉起失败：' + e); }
+}
+
+/* ===================================================================
+   V0.1.3：右栏 BOT 工作界面（原生嫁接 dsh-bots 调度员 + DSH-Bot 群聊）
+   规则：你只与主BOT（调度员/总管）对话；每个 BOT 可绑定设备，
+   任务经该设备的 Agent 或电脑操作引擎真实执行；看门狗自动巡检。
+   =================================================================== */
+let botMode = 'chat';            // chat | dispatcher | group
+let botRequireApproval = false;  // dsh-bots：默认直接执行
+let botCache = { bots: [], groups: [] };
+let botGroupId = '';
+let botTasksLoaded = false;
+
+function botSwitchMode(m) {
+  botMode = m;
+  for (const [id, on] of [['dmChat', m === 'chat'], ['dmDispatch', m === 'dispatcher'], ['dmGroup', m === 'group']]) {
+    const el = document.getElementById(id); if (el) el.classList.toggle('on', !!on);
+  }
+  const modeSel = document.getElementById('botModeSel'); if (modeSel) modeSel.value = m;
+  const isBot = m !== 'chat';
+  document.getElementById('view-bot').hidden = !isBot;
+  document.getElementById('view-chat').hidden = isBot;
+  document.getElementById('botGroupSel').hidden = m !== 'group';
+  document.getElementById('botSendTo').hidden = m !== 'group';
+  document.getElementById('botGroupNew').hidden = m !== 'group';
+  document.getElementById('botViewTitle').textContent = m === 'group' ? '👥 BOT 群聊 · 总管在群里安排分工' : '🤖 BOT 团队 · 只跟主BOT（调度员）聊';
+  document.getElementById('botViewSub').textContent = m === 'group'
+    ? '群成员按顺序发言 ·「本条发给」临时选人 · Leader 统筹交付（DSH-Bot 原生）'
+    : '调度员拆解需求 → 分派对口 BOT → 跟进汇报 · 看门狗 5 分钟巡检（dsh-bots 原生）';
+  if (m === 'chat') return;
+  botLoadOverview();
+  if (m === 'dispatcher') botRenderWelcome();
+  else botLoadGroup();
+}
+
+async function botLoadOverview() {
+  try {
+    const d = await (await fetch(`/api/bots${P()}`)).json();
+    botCache = d;
+    botFillDeviceSelectors();
+    botFillGroupSelector();
+    const s = d.bots.length, g = d.groups.length;
+    const bound = d.bots.filter(b => b.device_id).length;
+    document.getElementById('botSummaryTag').textContent = `${s} BOT · ${g} 群 · 绑定设备 ${bound} 台`;
+  } catch (e) { document.getElementById('botSummaryTag').textContent = '加载失败'; }
+}
+
+function botFillDeviceSelectors() {
+  const dev = document.getElementById('botDevSel');
+  if (!dev) return;
+  const opts = ['<option value="">不绑定设备（中控台本机）</option>']
+    .concat(state.devices.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.id)} · ${escapeHtml(d.name || d.os || '')}</option>`));
+  dev.innerHTML = opts.join('');
+  const sel = document.getElementById('botSendTo');
+  if (sel) sel.innerHTML = '<option value="">本条发给：自动选人</option>'
+    .concat(botCache.bots.map(b => `<option value="${b.id}">${b.avatar} ${escapeHtml(b.name)}</option>`));
+}
+
+function botFillGroupSelector() {
+  const sel = document.getElementById('botGroupSel');
+  if (!sel) return;
+  sel.innerHTML = (botCache.groups.length ? botCache.groups : [{ id: '', name: '（还没有群，点「✚ 建群」）' }])
+    .map(g => `<option value="${g.id}">${escapeHtml(g.name || '未命名群')}</option>`).join('');
+  if (botCache.groups.length) { botGroupId = botCache.groups[0].id; sel.value = botGroupId; }
+}
+
+function botRenderWelcome() {
+  const list = document.getElementById('botChatList');
+  const b = botCache.bots || [];
+  list.innerHTML = `<div class="chat-msg bot"><div class="bubble">
+    我是主BOT（调度员，dsh-bots 原生嫁接）。只管把要做的事告诉我，我会拆解、分派给对口的 BOT、跟进并汇报；
+    卡住了我先催办和重试，处理不了再找你。当前 <b>${b.length}</b> 个 BOT
+    ${b.length ? '：' + b.map(x => `${x.avatar} ${escapeHtml(x.name)}${x.device_id ? `（→ ${escapeHtml(x.device_id)}）` : ''}`).join('、') : '，先点「✚ BOT」雇几个帮手'}
+    ${b.some(x => x.device_id) ? '。绑定设备的 BOT 会把任务真实下发到该设备 Agent 执行。' : ''}</div></div>`;
+}
+
+async function botSend() {
+  const ta = document.getElementById('botText');
+  const text = (ta.value || '').trim();
+  if (!text) return;
+  ta.value = '';
+  const list = document.getElementById('botChatList');
+  if (botMode === 'dispatcher') {
+    botMsg(list, 'user', text, '🧑 你');
+    botMsg(list, 'bot', '调度员正在拆解并分派…', '🤖 主BOT');
+    try {
+      const r = await fetch(`/api/bots/dispatch${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ objective: text, require_approval: botRequireApproval }) });
+      const d = await r.json();
+      if (!r.ok) { botMsg(list, 'bot', `⚠ ${d.detail || d.error || '分派失败'}`, '🤖 主BOT'); return; }
+      botMsg(list, 'bot', (d.dispatcher_reply || '').replace(/\n/g, '<br>'), '🤖 主BOT');
+      for (const t of d.tasks || []) botMsg(list, 'task', botTaskCard(t), '⊟ 看板');
+      botLoadOverview(); botTasksLoaded = false;
+    } catch (e) { botMsg(list, 'bot', '⚠ 网络错误：' + escapeHtml(e), '🤖 主BOT'); }
+  } else if (botMode === 'group') {
+    if (!botGroupId) { xToast('先建一个群'); return; }
+    botMsg(list, 'user', text, '🧑 你');
+    try {
+      const to = document.getElementById('botSendTo').value;
+      const r = await fetch(`/api/bots/groups/${botGroupId}/say${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from_user: true, text, to }) });
+      const d = await r.json();
+      if (r.ok && d.message) botLoadGroup();
+    } catch (e) { botMsg(list, 'bot', '⚠ 网络错误：' + escapeHtml(e), '👥 群聊'); }
+  }
+}
+
+function botMsg(list, cls, html, who) {
+  const div = document.createElement('div');
+  div.className = 'chat-msg ' + (cls === 'user' ? 'user' : 'bot');
+  div.innerHTML = `<div class="bubble">${cls === 'task' ? html : `<b>${who}</b><br>` + html}</div>`;
+  list.appendChild(div);
+  list.scrollTop = list.scrollHeight;
+}
+
+function botTaskCard(t) {
+  const stMap = { assigned: '🟡 已分派', pending_approval: '🛡 待批准', running: '🔵 执行中', retrying: '🔁 重试中', stuck: '🔴 卡住', done: '✅ 完成', failed: '⛔ 失败' };
+  return `<div class="bot-task"><b>${t.no}</b> · ${stMap[t.state] || t.state} · ${escapeHtml(t.bot_name)}
+    ${t.device_id ? ` → 设备 <b>${escapeHtml(t.device_id)}</b>（${t.engine === 'computer_use' ? '电脑操作引擎' : 'Agent'}）` : ' → 中控台本机'}
+    <div class="bt-obj">${escapeHtml(t.objective)}</div>
+    ${t.reply ? `<div class="bt-reply">${escapeHtml(t.reply)}</div>` : ''}</div>`;
+}
+
+async function botLoadTasks(force) {
+  if (botTasksLoaded && !force) return;
+  try {
+    const d = await (await fetch(`/api/bots/tasks${P()}`)).json();
+    const list = document.getElementById('botChatList');
+    if (!d.tasks.length) { botMsg(list, 'bot', '看板干净：还没有 BOT 任务。', '⊟ 看板'); return; }
+    botMsg(list, 'bot', `当前 ${d.tasks.length} 张任务卡：`, '⊟ 看板');
+    for (const t of d.tasks.slice(0, 12)) botMsg(list, 'task', botTaskCard(t), '⊟ 看板');
+    botTasksLoaded = true;
+  } catch (e) { xToast('加载任务失败'); }
+}
+
+async function botLoadGroup() {
+  await botLoadOverview();
+  const sel = document.getElementById('botGroupSel');
+  botGroupId = sel.value || (botCache.groups[0] || {}).id || '';
+  const list = document.getElementById('botChatList');
+  list.innerHTML = '';
+  if (!botGroupId) { botMsg(list, 'bot', '还没有群。点「✚ 建群」，选 2~16 名成员（DSH-Bot 原生规则），由 Leader 统筹交付。', '👥 群聊'); return; }
+  try {
+    const d = await (await fetch(`/api/bots/groups/${botGroupId}/messages${P()}`)).json();
+    const g = (botCache.groups || []).find(x => x.id === botGroupId);
+    botMsg(list, 'bot', `群「${escapeHtml((g || {}).name || '')}」· Leader：${escapeHtml((botCache.bots.find(b => b.id === (g || {}).leader) || {}).name || '—')}。空 = 自动选人，或用「本条发给」指定。`, '👥 群聊');
+    for (const m of d.messages || []) botMsg(list, m.from === 'user' ? 'user' : 'bot',
+      escapeHtml(m.text), m.from === 'user' ? '🧑 你' : `${(botCache.bots.find(b => b.id === m.from) || {}).avatar || '🤖'} ${(botCache.bots.find(b => b.id === m.from) || {}).name || m.from}`);
+  } catch (e) { xToast('加载群消息失败'); }
+}
+
+async function botNewGroup() {
+  await botLoadOverview();
+  if (botCache.bots.length < 2) { xToast('至少需要 2 个 BOT 才能建群'); return; }
+  const members = botCache.bots.slice(0, Math.min(16, botCache.bots.length)).map(b => b.id);
+  try {
+    const r = await fetch(`/api/bots/groups${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '', members }) });
+    const d = await r.json();
+    if (r.ok) { xToast('已建群，Leader：' + (botCache.bots.find(b => b.id === d.group.leader) || {}).name); botSwitchMode('group'); }
+    else xToast(d.detail || '建群失败');
+  } catch (e) { xToast('建群失败'); }
+}
+
+function botPop(kind) {
+  if (kind === 'create') {
+    const devOpts = ['<option value="">不绑定设备</option>'].concat(state.devices.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.id)} · ${escapeHtml(d.name || '')}</option>`)).join('');
+    const modelOpts = ['<option value="">跟随当前主模型</option>'].concat((modelHub.providers || []).flatMap(pv => (pv.models || []).map(m => `<option value="${escapeHtml(m.id || m)}">${escapeHtml(m.id || m)}（${escapeHtml(pv.name || pv.key || '')}）</option>`))).join('');
+    showNativeModal('✚ 新建 BOT', `
+      <div class="cfg-line"><label>名称</label><input id="nbName" placeholder="如：开发小哥"></div>
+      <div class="cfg-line"><label>人设</label><input id="nbPersona" placeholder="如：负责写代码和修 bug"></div>
+      <div class="cfg-line"><label>绑定设备</label><select id="nbDevice">${devOpts}</select><span class="cfg-hint">绑定后任务由该设备 Agent 真实执行</span></div>
+      <div class="cfg-line"><label>执行引擎</label><select id="nbEngine"><option value="agent">设备 Agent（shell）</option><option value="computer_use">电脑操作引擎（Cua/Playwright）</option></select></div>
+      <div class="cfg-line"><label>模型</label><select id="nbModel">${modelOpts}</select><span class="cfg-hint">备用模型留空则沿用全局备用</span></div>
+      <div class="cfg-line"><label>备用模型</label><input id="nbBackup" placeholder="留空 = 全局备用模型"></div>
+      <button class="primary" onclick="botCreate()">创建 BOT</button>`);
+  } else {
+    const rows = (botCache.bots || []).map(b => `
+      <div class="cfg-line"><label>${b.avatar} ${escapeHtml(b.name)}</label>
+        <span class="cfg-hint">${b.device_id ? `→ 设备 ${escapeHtml(b.device_id)}（${b.engine}）` : '未绑定设备'} · ${b.model || '跟随主模型'}
+        <button class="mini" onclick="botDelete('${b.id}')">删除</button></span></div>`).join('') || '<p class="cfg-tip">还没有 BOT。</p>';
+    showNativeModal('⚙ BOT 管理', rows + `
+      <div class="cfg-line"><label>新成员角色</label>
+        <select id="nbKind"><option value="worker">成员</option><option value="leader">Leader</option><option value="reviewer">评审</option></select></div>
+      <p class="cfg-tip">导出团队永不含密钥（dsh-bots 原生规则），可跨电脑搬家。</p>
+      <button class="mini" onclick="botExport()">导出团队</button>`);
+  }
+}
+
+async function botCreate() {
+  const body = {
+    name: document.getElementById('nbName').value,
+    persona: document.getElementById('nbPersona').value,
+    device_id: document.getElementById('nbDevice').value,
+    engine: document.getElementById('nbEngine').value,
+    model: document.getElementById('nbModel').value,
+    backup_model: document.getElementById('nbBackup').value,
+    kind: (document.getElementById('nbKind') || {}).value || 'worker',
+  };
+  const r = await fetch(`/api/bots${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.ok) { document.getElementById('nativeModal').hidden = true; xToast('BOT 已创建'); botLoadOverview(); if (botMode === 'dispatcher') botRenderWelcome(); }
+  else { const d = await r.json().catch(() => ({})); xToast(d.detail || '创建失败'); }
+}
+
+async function botDelete(id) {
+  if (!confirm('删除该 BOT？（自动从群中移除）')) return;
+  await fetch(`/api/bots/${id}${P()}`, { method: 'DELETE' });
+  document.getElementById('nativeModal').hidden = true;
+  botLoadOverview();
+}
+
+function botToggleApproval() {
+  botRequireApproval = !botRequireApproval;
+  document.getElementById('botApproveChip').textContent = botRequireApproval ? '🛡 需批准' : '🛡 直接执行';
+  xToast(botRequireApproval ? '分派到设备需人工批准' : '分派到设备直接执行');
+}
+
+async function botExport() {
+  try {
+    const d = await (await fetch(`/api/bots/export${P()}`)).json();
+    const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'bot-team-export.json'; a.click();
+    xToast('已导出（不含密钥）');
+  } catch (e) { xToast('导出失败'); }
+}
+
+async function botImport() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json';
+  inp.onchange = async () => {
+    try {
+      const payload = JSON.parse(await inp.files[0].text());
+      const r = await fetch(`/api/bots/import${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const d = await r.json();
+      xToast(`已导入 ${d.bots} 个 BOT · ${d.groups} 个群`);
+      botLoadOverview();
+    } catch (e) { xToast('导入失败：' + e); }
+  };
+  inp.click();
+}
+
+/* 设置中心第 18 项：BOT 团队 */
+async function loadBotSettings() {
+  try {
+    const s = await (await fetch(`/api/bots/summary${P()}`)).json();
+    const tasks = Object.entries(s.tasks || {}).map(([k, v]) => `${k} ${v}`).join('、') || '暂无任务';
+    document.getElementById('botFacts').innerHTML = `
+      <div class="fact-row"><span>BOT 数量</span><em>${s.bots}</em></div>
+      <div class="fact-row"><span>群聊数量</span><em>${s.groups}</em></div>
+      <div class="fact-row"><span>绑定设备</span><em>${s.bound_devices} 台</em></div>
+      <div class="fact-row"><span>看门狗间隔</span><em>${s.watchdog_interval / 60} 分钟（dsh-bots 原生）</em></div>
+      <div class="fact-row"><span>任务状态</span><em>${escapeHtml(tasks)}</em></div>
+      <div class="fact-row"><span>源码基准</span><em>dsh-bots @ e3d66618 · DSH-Bot @ b505fe46 · 均 MIT</em></div>`;
+  } catch (e) {
+    document.getElementById('botFacts').innerHTML = '<div class="fact-row"><span>加载失败</span><em class="no">接口不可达</em></div>';
+  }
+  const cfg = cfgCache || {};
+  const mode = document.getElementById('botCfgMode'); if (mode) mode.value = cfg.bot_mode || 'dispatcher';
+  const ap = document.getElementById('botCfgApproval'); if (ap) ap.value = cfg.bot_require_approval ? 'confirm' : 'auto';
+  const wd = document.getElementById('botCfgWatchdog'); if (wd) wd.checked = cfg.bot_watchdog_enabled !== false;
+}
+
+/* WS 事件联动：BOT 看门狗动作时刷新看板 */
+function botOnWatchdog(payload) {
+  botTasksLoaded = false;
+  if (botMode !== 'chat') botLoadTasks(true);
 }

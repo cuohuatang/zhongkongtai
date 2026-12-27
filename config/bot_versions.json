@@ -1,0 +1,24 @@
+{
+  "_comment": "BOT 引擎版本锁：禁 @latest 与动态安装脚本，50 台规模离线分发",
+  "locked_at": "2026-12-28T07:10:00+08:00",
+  "dsh-bots": {
+    "repo": "kadaliao/dsh-bots",
+    "commit": "e3d6661841fb",
+    "committed_at": "2026-12-27T07:02:05Z",
+    "license": "MIT",
+    "vendor": "third_party/dsh-bots",
+    "role": "BOT 调度员（主BOT 拆解分派跟进汇报 + 看门狗 + 看板 + 四层记忆）",
+    "pinned_version": "dsh-bots@e3d6661841fb",
+    "forbidden": ["动态 install.sh", "@latest 拉取", "云端托管依赖"]
+  },
+  "dsh-bot-group": {
+    "repo": "MJ-CJM/DSH-Bot",
+    "commit": "b505fe468555",
+    "committed_at": "2026-12-27T04:21:56Z",
+    "license": "MIT",
+    "vendor": "third_party/dsh-bot-group",
+    "role": "BOT 群聊协作（总管 + Leader 分工返工复测裁决 + 16 人群 + ACP 执行引擎）",
+    "pinned_version": "dsh-botgroup@b505fe468555",
+    "forbidden": ["动态 install.sh", "@latest 拉取", "云端托管依赖"]
+  }
+}

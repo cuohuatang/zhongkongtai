@@ -116,9 +116,34 @@ def _engine_plugins() -> list[dict[str, Any]]:
     return out
 
 
+def _bot_plugins() -> list[dict[str, Any]]:
+    """V0.1.3：BOT 中枢两款引擎（调度员 dsh-bots + 群聊 DSH-Bot），版本锁 + MIT。"""
+    try:
+        vers = json.loads((ROOT / "config" / "bot_versions.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    for key in ("dsh-bots", "dsh-bot-group"):
+        spec = vers.get(key)
+        if not isinstance(spec, dict):
+            continue
+        out.append({
+            "key": key,
+            "name": ("BOT 调度员 dsh-bots（主BOT自动分派团队）" if key == "dsh-bots"
+                     else "BOT 群聊 DSH-Bot（总管+Leader 群协作）") + "（免费开源·版本锁定）",
+            "kind": "bot",
+            "desc": f"{spec.get('license', 'MIT')} 本地运行无云依赖；锁定 {spec.get('pinned_version', '')}；"
+                    + spec.get("role", ""),
+            "install_os": {},
+            "install": "",
+            "hint": "已随中控台内置（third_party/），启用即在右栏 BOT 模式生效；唯一持续费用为模型 API Key",
+        })
+    return out
+
+
 def catalog(extra: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """返回插件清单（内置 + 引擎 + 用户自定义）。"""
-    out = list(BUILTIN) + _engine_plugins()
+    """返回插件清单（内置 + 引擎 + BOT + 用户自定义）。"""
+    out = list(BUILTIN) + _engine_plugins() + _bot_plugins()
     if isinstance(extra, list):
         out.extend(p for p in extra if isinstance(p, dict) and p.get("key"))
     return out

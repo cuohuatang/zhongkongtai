@@ -719,3 +719,17 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
   border:1px solid var(--blue-line);background:var(--blue-soft);color:var(--blue);white-space:nowrap}
 .fact-row em.ok{font-style:normal;color:var(--teal);font-weight:600}
 .fact-row em.no{font-style:normal;color:var(--amber);font-weight:600}
+
+/* ---------- V0.1.3：右栏 BOT 模式切换与工作界面（原生嫁接） ---------- */
+.dsh-modes{display:flex;gap:4px;padding:8px 12px 0}
+.dm-btn{flex:1;font-size:12px;padding:5px 0;border-radius:8px;border:1px solid var(--border);
+  background:transparent;color:var(--fg2);cursor:pointer}
+.dm-btn.on{background:var(--blue-soft);border-color:var(--blue-line);color:var(--blue);font-weight:600}
+.bot-toolbar{display:flex;gap:6px;align-items:center;padding:6px 12px 0;flex-wrap:wrap}
+.bot-toolbar select{max-width:170px;font-size:12px}
+.bot-summary{font-size:11px;color:var(--fg3);margin-left:auto;white-space:nowrap}
+.bot-task{border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:12px;
+  background:var(--card);margin:2px 0}
+.bot-task .bt-obj{color:var(--fg2);margin-top:3px}
+.bot-task .bt-reply{color:var(--fg3);margin-top:3px;white-space:pre-wrap;font-size:11px}
+.fact-row em.ok,.fact-row em{font-style:normal;color:var(--teal);font-weight:600}

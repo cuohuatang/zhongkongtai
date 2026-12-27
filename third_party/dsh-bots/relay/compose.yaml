@@ -1,0 +1,24 @@
+# The public relay on rn: `docker compose -f relay/compose.yaml up -d` from a checkout in /opt/dshbots-relay/src.
+# Secrets and the database live outside the checkout, in /opt/dshbots-relay (AuthKey.p8, firebase.json, data/).
+# The name keeps `up` on the running relay: without it, compose would name the project after this folder and start another.
+name: dshbots-relay
+services:
+  relay:
+    image: node:24-alpine
+    restart: unless-stopped
+    working_dir: /relay
+    command: ["node", "--no-warnings", "main.mjs"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8792"
+      RELAY_ORIGIN: https://dshbots.cclsp.top
+      RELAY_DB: /state/data/relay.db
+      APNS_KEY_FILE: /state/AuthKey.p8
+      APNS_TOPIC: com.kadaliao.dshbots
+      FCM_SERVICE_ACCOUNT: /state/firebase.json
+    env_file: /opt/dshbots-relay/env   # APNS_KEY_ID, APNS_TEAM_ID, GETUI_APP_ID, GETUI_APP_KEY, GETUI_MASTER_SECRET
+    volumes:
+      - ./:/relay:ro
+      - /opt/dshbots-relay:/state
+    ports:
+      - "127.0.0.1:8792:8792"

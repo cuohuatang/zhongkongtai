@@ -1,6 +1,6 @@
 {
   "name": "zhongkongtai-desktop",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "智能体中控台 Windows 桌面版 —— 复用网页前端，Electron 现成壳",
   "main": "main.js",
   "scripts": {

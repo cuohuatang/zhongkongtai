@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import cloud_links, computer_use, config_store, console_ext, dsh, fleet_state, model_hub, plugins, power, remote_native, updater
+from . import bot_hub, cloud_links, computer_use, config_store, console_ext, dsh, fleet_state, model_hub, plugins, power, remote_native, updater
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -94,11 +94,26 @@ async def lifespan(app: FastAPI):
     console_ext.setup(hub, check_auth, dispatch_if_dsh)
     cloud_links.start_monitor()
     task = asyncio.create_task(sweep_loop())
+    watchdog = asyncio.create_task(bot_watchdog_loop())
     yield
     task.cancel()
+    watchdog.cancel()
 
 
-app = FastAPI(title="智能体中控台", version="0.1.2", lifespan=lifespan)
+async def bot_watchdog_loop() -> None:
+    """dsh-bots 原生看门狗：每 5 分钟巡检 BOT 任务（重试/催办/卡住标记）。"""
+    import asyncio as _a
+    while True:
+        await _a.sleep(bot_hub.WATCHDOG_INTERVAL)
+        try:
+            r = await _a.to_thread(bot_hub.watchdog_tick, hub)
+            if r.get("acted"):
+                hub.broadcast_sync({"type": "bot_watchdog", "result": r})
+        except Exception:
+            pass
+
+
+app = FastAPI(title="智能体中控台", version="0.1.3", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
@@ -499,6 +514,140 @@ def computer_use_install(engine: str, payload: dict | None = None, password: str
         made.append(t.id)
     return {"ok": True, "engine": engine, "pinned_version": fleet_state.fleet.pins().get(engine),
             "commands": commands, "task_ids": made, "count": len(made)}
+
+
+# ---------- V0.1.3 BOT 中枢（调度员 dsh-bots + 群聊 DSH-Bot + 设备 Agent 绑定）----------
+
+@app.get("/api/bots")
+def bots_list(password: str | None = None):
+    check_auth(password)
+    return bot_hub.list_bots()
+
+
+@app.post("/api/bots")
+def bots_create(payload: dict, password: str | None = None):
+    check_auth(password)
+    p = payload or {}
+    try:
+        return {"ok": True, "bot": bot_hub.create_bot(
+            str(p.get("name") or ""), str(p.get("persona") or ""),
+            str(p.get("model") or ""), str(p.get("backup_model") or ""),
+            str(p.get("device_id") or ""), str(p.get("engine") or "agent"),
+            str(p.get("kind") or "worker"), str(p.get("api_key") or ""),
+        )}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.post("/api/bots/groups")
+def bots_group_create(payload: dict, password: str | None = None):
+    check_auth(password)
+    p = payload or {}
+    try:
+        return {"ok": True, "group": bot_hub.create_group(
+            str(p.get("name") or ""), list(p.get("members") or []),
+            str(p.get("leader") or ""), str(p.get("mode") or "supervised"),
+        )}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.post("/api/bots/dispatch")
+def bots_dispatch(payload: dict, password: str | None = None):
+    """主BOT（调度员）分派：一句话目标 → 拆成 BOT 任务 → 绑定设备的真实下发。"""
+    check_auth(password)
+    p = payload or {}
+    try:
+        r = bot_hub.dispatch_tasks(str(p.get("objective") or ""),
+                                   p.get("bot_ids"), hub,
+                                   bool(p.get("require_approval", False)))
+        hub.broadcast_sync({"type": "bot_dispatch", "result": r})
+        return r
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/bots/tasks")
+def bots_tasks(status: str = "", password: str | None = None):
+    check_auth(password)
+    return {"tasks": bot_hub.list_tasks(status)}
+
+
+@app.post("/api/bots/watchdog")
+def bots_watchdog(password: str | None = None):
+    check_auth(password)
+    return bot_hub.watchdog_tick(hub)
+
+
+@app.get("/api/bots/export")
+def bots_export(password: str | None = None):
+    check_auth(password)
+    return bot_hub.export_all()
+
+
+@app.post("/api/bots/import")
+def bots_import(payload: dict, password: str | None = None):
+    check_auth(password)
+    return bot_hub.import_all(payload or {})
+
+
+@app.get("/api/bots/summary")
+def bots_summary(password: str | None = None):
+    check_auth(password)
+    return bot_hub.summary()
+
+
+@app.delete("/api/bots/groups/{group_id}")
+def bots_group_delete(group_id: str, password: str | None = None):
+    check_auth(password)
+    if not bot_hub.delete_group(group_id):
+        raise HTTPException(404, "群不存在")
+    return {"ok": True}
+
+
+@app.post("/api/bots/{bot_id}")
+def bots_update(bot_id: str, payload: dict, password: str | None = None):
+    check_auth(password)
+    b = bot_hub.update_bot(bot_id, **(payload or {}))
+    if not b:
+        raise HTTPException(404, "BOT 不存在")
+    return {"ok": True, "bot": b}
+
+
+@app.delete("/api/bots/{bot_id}")
+def bots_delete(bot_id: str, password: str | None = None):
+    check_auth(password)
+    if not bot_hub.delete_bot(bot_id):
+        raise HTTPException(404, "BOT 不存在")
+    return {"ok": True}
+
+
+@app.post("/api/bots/groups/{group_id}/say")
+def bots_group_say(group_id: str, payload: dict, password: str | None = None):
+    check_auth(password)
+    p = payload or {}
+    try:
+        return bot_hub.group_say(group_id, bool(p.get("from_user", True)),
+                                 str(p.get("text") or ""), str(p.get("to") or ""))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/bots/groups/{group_id}/messages")
+def bots_group_messages(group_id: str, limit: int = 100, password: str | None = None):
+    check_auth(password)
+    return {"messages": bot_hub.group_messages(group_id, limit)}
+
+
+@app.post("/api/bots/tasks/{task_id}")
+def bots_task_update(task_id: str, payload: dict, password: str | None = None):
+    check_auth(password)
+    p = payload or {}
+    t = bot_hub.update_task_state(task_id, str(p.get("state") or ""),
+                                  str(p.get("reply") or ""), p.get("hub_task_ok"))
+    if not t:
+        raise HTTPException(404, "任务不存在")
+    return {"ok": True, "task": t}
 
 
 # ---------- V0.0.9 / V0.1.0 扩展接口 ----------
