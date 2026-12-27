@@ -70,8 +70,8 @@ git tag -f "$VER"
 if [ "$PUBLISH" -eq 1 ]; then
   if [ -f ~/.zk_github_token ]; then
     TOK=$(cat ~/.zk_github_token)
-    git push "https://cuohuatang:${TOK}@github.com/cuohuatang/zhongkongtai.git" main >/dev/null 2>&1 || true
-    git push -f "https://cuohuatang:${TOK}@github.com/cuohuatang/zhongkongtai.git" "$VER" >/dev/null 2>&1 || true
+    git push "https://cuohuatang:${TOK}@github.com/cuohuatang/zhongkongtai.git" main || { echo "推送 main 失败，已中止发布" >&2; exit 4; }
+    git push -f "https://cuohuatang:${TOK}@github.com/cuohuatang/zhongkongtai.git" "$VER" || { echo "推送 tag $VER 失败，已中止发布" >&2; exit 4; }
     echo "已按用户确认推送 main 与 tag $VER"
   fi
 else

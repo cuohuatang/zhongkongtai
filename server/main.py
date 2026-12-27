@@ -12,10 +12,11 @@ import io
 import os
 import threading
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import qrcode
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -97,15 +98,36 @@ async def lifespan(app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="智能体中控台", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="智能体中控台", version="0.1.1", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
+_cur_request: ContextVar = ContextVar("zk_current_request", default=None)
 
-# ---------- 鉴权（轻量口令，V0.01）----------
+
+@app.middleware("http")
+async def _bind_request_ctx(request: Request, call_next):
+    """把当前请求放入 ContextVar，让既有 check_auth(password) 无需改签名即可读取 Bearer / API Key 头。"""
+    tok = _cur_request.set(request)
+    try:
+        return await call_next(request)
+    finally:
+        _cur_request.reset(tok)
+
+
+# ---------- 鉴权（访问口令 / 云服务器 API Key 双通道）----------
 def check_auth(password: str | None):
-    if password != PASSWORD:
-        raise HTTPException(status_code=401, detail="访问口令错误")
+    if password is not None and password == PASSWORD:
+        return
+    req = _cur_request.get()
+    if req is not None:
+        auth = req.headers.get("authorization", "")
+        key = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        key = key or req.headers.get("x-api-key", "").strip()
+        key = key or req.query_params.get("api_key", "").strip()
+        if key and cloud_links.valid_api_key(key):
+            return
+    raise HTTPException(status_code=401, detail="访问口令或 API Key 错误")
 
 
 console_ext.setup(hub, check_auth, dispatch_if_dsh)

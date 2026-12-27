@@ -30,7 +30,7 @@
 <div id="settingsMask" class="mask" onclick="if(event.target===this)closeSettings()">
   <aside class="drawer setcenter c-center">
     <div class="c-top">
-      <div class="c-top-title"><h2>⚙ 后台设置中心</h2><span class="ver">专业模式 · 15 项配置</span></div>
+      <div class="c-top-title"><h2>⚙ 后台设置中心</h2><span class="ver">专业模式 · 16 项配置</span></div>
       <div class="c-tools">
         <input id="setSearch" placeholder="⌕ 全局搜索设置项…" oninput="filterSetNav()">
         <button onclick="exportConfig()">导出备份</button>
@@ -98,39 +98,46 @@
             <div id="tokenList" class="cfg-list"></div>
           </section>
 
-          <!-- 5 CrossDesk MCP 原生远控 -->
+          <!-- 5 CrossDesk MCP 原生远控（严格按官方源码） -->
           <section class="cfg-sec" data-pg="cross">
-            <h3>🖥️ CrossDesk MCP · 原生远控</h3>
-            <p class="cfg-tip">原生「9 位 ID + 6 位密码」连接方式，配合 CrossDesk MCP 执行层；不支持扫码配对。可与 RustDesk 互为主力 / 备选，全部保留。</p>
+            <h3>🖥️ CrossDesk MCP · 原生远控（源码一致）</h3>
+            <p class="cfg-tip">字段、顺序、校验与默认值严格对齐 <b>kunkundi/crossdesk @ fe32771</b>，仅做「配置透传 + 状态回显」；无扫码连接设备与 SSH 隧道穿透，SSH 连接在「☁ 云服务器连接」中提供。</p>
+            <div id="cdFacts" class="facts-box"></div>
             <div class="cfg-box native-role">
               <div class="cfg-line"><label>当前角色</label>
                 <select id="cdRole" onchange="setNativeRole('crossdesk',this.value)"><option value="primary">主力远控</option><option value="fallback">备选远控</option></select>
-                <button class="mini" onclick="testNative('crossdesk')">🔌 测试连接</button>
+                <button class="mini" onclick="testNativeMethod('crossdesk')">🔌 测试连接</button>
+                <button class="mini" onclick="exportNative('crossdesk')">导出 config.ini</button>
+                <button class="mini" onclick="document.getElementById('cdImportFile').click()">导入原生配置</button>
+                <input type="file" id="cdImportFile" hidden accept=".ini,.toml,.txt,.reg" onchange="importNative('crossdesk',this)">
               </div>
-              <div class="cfg-line"><label>MCP 包路径</label><input type="text" id="cdMcpPath" placeholder="可选：crossdesk-mcp 本地路径"><button class="mini" onclick="saveNativeGlobal('crossdesk')">保存</button></div>
-              <div class="cfg-line"><label>原生 URI 模板</label><input type="text" id="cdUriTpl" placeholder="crossdesk://connect?id={id}&password={password}"></div>
             </div>
-            <div class="list-bar"><span>设备原生凭据</span><button class="ico-add" title="新增设备" onclick="addNativeDevice('crossdesk')">＋</button></div>
+            <div class="nm-tabs" id="cdMethodTabs"></div>
+            <div class="nm-panel" id="cdMethodPanel"></div>
+            <div class="list-bar"><span>设备原生凭据（9 位 ID / 6 位密码）</span><button class="ico-add" title="新增设备" onclick="addNativeDevice('crossdesk')">＋</button></div>
             <div id="crossNativeList" class="cfg-list"></div>
+            <details class="log-details"><summary>配置诊断日志</summary><div id="cdLogs" class="log-box"></div></details>
           </section>
 
-          <!-- 5b RustDesk 原生远控（备选兜底） -->
+          <!-- 5b RustDesk 原生远控（备选兜底，严格按官方源码） -->
           <section class="cfg-sec" data-pg="rustdesk">
             <h3>🛡 RustDesk · 原生远控（备选兜底）</h3>
-            <p class="cfg-tip">原生 ID + 密码连接，支持自建中继 hbbs / hbbr（服务器 + 公钥），CrossDesk 异常时人工兜底接管。</p>
+            <p class="cfg-tip">字段、顺序、校验与编码严格对齐 <b>rustdesk/rustdesk @ 8cf2266</b>；二维码仅用于服务器配置导入/分享，非扫码连接设备。CrossDesk 异常时人工兜底接管。</p>
+            <div id="rdFacts" class="facts-box"></div>
             <div class="cfg-box native-role">
               <div class="cfg-line"><label>当前角色</label>
                 <select id="rdRole" onchange="setNativeRole('rustdesk',this.value)"><option value="primary">主力远控</option><option value="fallback">备选远控</option></select>
-                <button class="mini" onclick="testNative('rustdesk')">🔌 测试连接</button>
+                <button class="mini" onclick="testNativeMethod('rustdesk')">🔌 测试连接</button>
+                <button class="mini" onclick="exportNative('rustdesk')">导出 rustdesk.toml</button>
+                <button class="mini" onclick="document.getElementById('rdImportFile').click()">导入原生配置</button>
+                <input type="file" id="rdImportFile" hidden accept=".toml,.ini,.txt,.reg" onchange="importNative('rustdesk',this)">
               </div>
-              <div class="cfg-line"><label>中继服务器</label><input type="text" id="rdRelay" placeholder="自建 hbbs 地址，留空走官方中继">
-                <input type="number" id="rdRelayPort" placeholder="21115" style="max-width:96px"></div>
-              <div class="cfg-line"><label>公钥 Key</label><input type="text" id="rdPubKey" placeholder="自建中继公钥（可选）"></div>
-              <div class="cfg-line"><label>原生 URI 模板</label><input type="text" id="rdUriTpl" placeholder="rustdesk://connection/new/{id}">
-                <button class="mini" onclick="saveNativeGlobal('rustdesk')">保存</button></div>
             </div>
-            <div class="list-bar"><span>设备原生凭据</span><button class="ico-add" title="新增设备" onclick="addNativeDevice('rustdesk')">＋</button></div>
+            <div class="nm-tabs" id="rdMethodTabs"></div>
+            <div class="nm-panel" id="rdMethodPanel"></div>
+            <div class="list-bar"><span>设备原生凭据（ID + 密码）</span><button class="ico-add" title="新增设备" onclick="addNativeDevice('rustdesk')">＋</button></div>
             <div id="rustNativeList" class="cfg-list"></div>
+            <details class="log-details"><summary>配置诊断日志</summary><div id="rdLogs" class="log-box"></div></details>
           </section>
 
           <!-- 6 实时桌面·真画面 Agent（增强） -->
@@ -209,26 +216,58 @@
             <div class="cfg-line"><label>会话保持</label><label class="chk"><input type="checkbox" checked> 当前浏览器记住本次会话口令</label></div>
           </section>
 
-          <!-- 13 云服务器连接（新增三种稳定方式） -->
+          <!-- 13 云服务器连接（四种稳定方式，含 OpenSSH 原生隧道） -->
           <section class="cfg-sec" data-pg="cloud">
-            <h3>☁ 云服务器连接 · 三种稳定方式</h3>
-            <p class="cfg-tip">把本地中控台连到你的云服务器，网页 / 手机 APK / Win 桌面版统一生效；后台每 15 秒自动探活与断线重连，状态实时推送。</p>
+            <h3>☁ 云服务器连接 · 四种稳定方式</h3>
+            <p class="cfg-tip">把本地中控台连到你的云服务器，网页 / 手机 APK / Win 桌面版统一生效；后台每 15 秒自动探活与断线重连，状态实时推送。SSH 方式采用 OpenSSH 原生字段（主机/端口/用户名/认证/ProxyJump/端口转发/超时保活），敏感信息 AES-GCM 加密落库、界面掩码回显。</p>
             <div class="cloud-modes">
               <div class="cmode"><b>① 直连 WSS</b><span>公网 IP / 域名 + 口令，HTTPS/WSS 长连接</span></div>
               <div class="cmode"><b>② Tailscale 专线</b><span>100.x.x.x / MagicDNS，加密组网不暴露公网</span></div>
               <div class="cmode"><b>③ 反向中继隧道</b><span>云端无公网 IP 也可连，主动长连接 + 自动重连</span></div>
+              <div class="cmode"><b>④ SSH 隧道连接</b><span>OpenSSH 原生参数 + ProxyJump + 端口转发</span></div>
             </div>
             <div class="cfg-box" id="cloudForm">
-              <div class="cfg-line"><label>连接名称</label><input id="clName" placeholder="如：生产云服务器 / 备用云节点"></div>
+              <div class="cfg-line"><label>连接名称</label><input id="clName" placeholder="如：生产云服务器（可留空）"></div>
               <div class="cfg-line"><label>连接方式</label><select id="clMode" onchange="onCloudMode()">
-                <option value="direct">① 直连 WSS（公网 IP / 域名）</option>
+                <option value="direct">① 直连 WSS（推荐 · 有公网 IP / 域名）</option>
                 <option value="tailscale">② Tailscale 私有专线</option>
-                <option value="relay">③ 反向中继隧道（云端无公网 IP）</option>
+                <option value="relay">③ 反向中继隧道（无公网 IP）</option>
+                <option value="ssh">④ SSH 隧道连接（OpenSSH 原生）</option>
               </select></div>
-              <div id="clHostRow" class="cfg-line"><label>服务器地址</label><input id="clHost" placeholder="如：cloud.example.com 或 100.64.0.8"><span class="cfg-hint">域名 / IP，不含协议</span></div>
-              <div id="clPortRow" class="cfg-line"><label>端口 / 协议</label><input id="clPort" value="443" style="width:92px"><select id="clScheme"><option value="https">HTTPS</option><option value="http">HTTP</option></select></div>
-              <div class="cfg-line"><label>访问口令</label><input type="password" id="clToken" placeholder="云端中控台口令（留空 = 不改）"></div>
-              <div class="cfg-line"><label>自动重连</label><label class="chk"><input type="checkbox" id="clAuto" checked> 断线自动重试并推送状态</label></div>
+              <div id="clHostRow" class="cfg-line"><label>服务器地址</label><input id="clHost" placeholder="如：cloud.example.com 或 100.64.0.8"><span class="cfg-hint">只填域名或 IP，其余自动配置</span></div>
+              <div class="cfg-line" id="clKeyRow"><label id="clKeyLabel">口令 / API Key</label>
+                <input type="password" id="clKey" placeholder="填云端口令或 API Key 其一即可（留空 = 不改）" autocomplete="off">
+                <span id="clKeyHint" class="cfg-hint">自动识别 Bearer Token / X-API-Key / 访问口令，加密保存</span></div>
+              <div class="cfg-line" id="clSshUserRow" hidden><label>SSH 用户名</label><input id="clSshUser" value="root" placeholder="如：root / ubuntu"></div>
+
+              <details class="adv-box" id="clAdv">
+                <summary>⚙ 高级选项（API Key 头、端口、私钥、ProxyJump、端口转发 · 一般无需填写）</summary>
+                <div class="cfg-line" id="clPortRow"><label>端口 / 协议</label><input id="clPort" value="443" style="width:92px"><select id="clScheme"><option value="https">HTTPS</option><option value="http">HTTP</option></select></div>
+                <div class="cfg-line" id="clTokenRow"><label>中继接入口令</label><input type="password" id="clToken" placeholder="仅反向中继使用（留空 = 复用上方凭证）" autocomplete="off"></div>
+                <div class="cfg-line"><label>单独 API Key</label><input type="password" id="clApiKey" placeholder="可选：留空则复用上方凭证" autocomplete="off"></div>
+                <div class="cfg-line"><label>API Key 鉴权头</label><select id="clApiKeyHeader"><option value="auto">自动协商（推荐 · Bearer / X-API-Key / query）</option><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select></div>
+                <div id="clSshBox" class="ssh-box" hidden>
+                  <div class="ssh-title">④ OpenSSH 原生字段（与连通性探测 / 隧道命令同源）</div>
+                  <div class="ssh-grid">
+                    <div class="cfg-line"><label>认证方式</label><select id="clSshAuth" onchange="onSshAuth()">
+                      <option value="password">密码（password）</option>
+                      <option value="private_key">私钥（private_key）</option>
+                      <option value="agent">本机 ssh-agent</option>
+                    </select></div>
+                    <div class="cfg-line" id="clSshPassRow"><label>SSH 密码</label><input type="password" id="clSshPass" placeholder="留空 = 复用上方凭证" autocomplete="off"></div>
+                    <div class="cfg-line" id="clSshKeyRow" hidden><label>私钥内容</label><textarea id="clSshKey" rows="3" placeholder="粘贴 RSA / Ed25519 / ECDSA 私钥（留空 = 不改）"></textarea>
+                      <button class="mini" onclick="document.getElementById('clSshKeyFile').click()">选择私钥文件</button>
+                      <input type="file" id="clSshKeyFile" hidden onchange="readSshKeyFile(this)"></div>
+                    <div class="cfg-line" id="clSshPhraseRow"><label>私钥口令</label><input type="password" id="clSshPhrase" placeholder="passphrase（可选，留空不改）" autocomplete="off"></div>
+                    <div class="cfg-line"><label>ProxyJump 跳转机</label><input id="clSshJump" placeholder="[user@]host[:port]，如 ops@192.168.1.2:2222"></div>
+                    <div class="cfg-line ssh-wide"><label>端口转发规则</label><textarea id="clSshForwards" rows="2" placeholder="每行一条：L 8766:127.0.0.1:8766 或 R 3306:127.0.0.1:3306"></textarea>
+                      <span class="cfg-hint">L=本地转发 -L，R=远程转发 -R；格式 [L|R] 本地端口:目标主机:目标端口</span></div>
+                    <div class="cfg-line"><label>主机密钥策略</label><select id="clSshHostKey"><option value="auto">auto（首次自动信任，StrictHostKeyChecking=no）</option><option value="strict">strict（严格校验，RejectPolicy）</option></select></div>
+                    <div class="cfg-line"><label>超时 / 保活</label><input type="number" id="clSshTimeout" value="10" min="1" max="120" style="width:88px"><input type="number" id="clSshKeepalive" value="30" min="0" max="600" style="width:88px"><input type="number" id="clSshKeepaliveCount" value="3" min="1" max="20" style="width:72px"><span class="cfg-hint">秒 / 间隔秒 / 次数</span></div>
+                  </div>
+                </div>
+                <div class="cfg-line"><label>自动重连</label><label class="chk"><input type="checkbox" id="clAuto" checked> 断线自动重试并推送状态</label></div>
+              </details>
               <div class="cfg-line"><label></label><button class="primary" onclick="saveCloudLink()">添加 / 更新连接</button>
                 <button class="mini" onclick="activateCloud('')">回到本机中控</button></div>
             </div>
@@ -262,7 +301,7 @@
         <!-- 方案 C 右侧：实时外观预览 + 诊断日志 -->
         <aside class="c-side">
           <h4>实时外观预览</h4>
-          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.0</span></div>
+          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.1</span></div>
             <div class="mc"><div class="ms"><i></i><i></i><i></i></div><div class="mm"><i></i><i></i><i></i><i></i></div></div></div>
           <h4 style="margin-top:16px">配置诊断</h4>
           <div class="c-diag" id="diagBox">检测中…</div>
@@ -332,7 +371,7 @@
   <div id="taskList" class="tasklist"></div>
 
   <footer>
-    底座：DSH-Go (DeepSeek Harness) · 远控：CrossDesk MCP / Freefall · 开机：微联云开机卡 · 组网：Tailscale · 云服务器：直连 / Tailscale / 反向中继
+    底座：DSH-Go (DeepSeek Harness) · 远控：CrossDesk MCP / Freefall · 开机：微联云开机卡 · 组网：Tailscale · 云服务器：直连 / Tailscale / 反向中继 / SSH 隧道
   </footer>
   </div>
 

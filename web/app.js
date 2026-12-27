@@ -3,15 +3,32 @@ let password = sessionStorage.getItem('zk_password') || '';
 // V0.1.0：云服务器连接目标（空 = 本机中控台）
 const CLOUD_BASE_KEY = 'zk_cloud_base';
 const CLOUD_PASS_KEY = 'zk_cloud_pass';
+const CLOUD_KEY_KEY = 'zk_cloud_api_key';       // 仅 sessionStorage，关标签页即清
+const CLOUD_KEY_HEADER_KEY = 'zk_cloud_key_header';
 function apiBase() { return localStorage.getItem(CLOUD_BASE_KEY) || ''; }
 function currentPassword() { return localStorage.getItem(CLOUD_PASS_KEY) || password; }
+function setCloudApiKey(key, header) {
+  if (key) { sessionStorage.setItem(CLOUD_KEY_KEY, key); sessionStorage.setItem(CLOUD_KEY_HEADER_KEY, header || 'auto'); }
+  else { sessionStorage.removeItem(CLOUD_KEY_KEY); sessionStorage.removeItem(CLOUD_KEY_HEADER_KEY); }
+}
 (function () {
   const orig = window.fetch.bind(window);
   window.fetch = function (url, opt) {
+    let target = url;
     if (typeof url === 'string' && url.startsWith('/') && apiBase()) {
-      url = apiBase().replace(/\/$/, '') + url;
+      target = apiBase().replace(/\/$/, '') + url;
     }
-    return orig(url, opt);
+    // 已切换云服务器时自动注入 API Key（auto 同时带 Bearer 与 X-API-Key，兼容两种网关）
+    const key = apiBase() ? sessionStorage.getItem(CLOUD_KEY_KEY) : '';
+    if (key && typeof target === 'string' && target.includes('/api/')) {
+      opt = Object.assign({}, opt || {});
+      const h = Object.assign({}, opt.headers || {});
+      const pref = sessionStorage.getItem(CLOUD_KEY_HEADER_KEY) || 'auto';
+      if (pref !== 'x-api-key') h['Authorization'] = 'Bearer ' + key;
+      if (pref !== 'bearer') h['X-API-Key'] = key;
+      opt.headers = h;
+    }
+    return orig(target, opt);
   };
 })();
 let ws = null;
@@ -402,7 +419,7 @@ async function loadPlugins() {
       <div class="cfg-item plugin-item">
         <div class="row1">
           <span class="pname">${escapeHtml(pl.name)}</span>
-          <span class="kind ${pl.kind === 'skill' ? 'skill' : ''}">${pl.kind === 'skill' ? 'Skill' : 'MCP'}</span>
+          <span class="kind ${pl.kind === 'skill' ? 'skill' : ''}">${({mcp:'MCP',agent:'驾驶员',tool:'工具',skill:'Skill'})[pl.kind] || '插件'}</span>
         </div>
         <div class="pdesc">${escapeHtml(pl.desc)}</div>
         <div class="prow">
@@ -1288,15 +1305,66 @@ function cloudUrl(l) {
 function onCloudMode() {
   const m = document.getElementById('clMode')?.value;
   const hr = document.getElementById('clHostRow'); const pr = document.getElementById('clPortRow');
+  const tr = document.getElementById('clTokenRow'); const sb = document.getElementById('clSshBox');
+  const ur = document.getElementById('clSshUserRow');
   if (hr) hr.style.display = m === 'relay' ? 'none' : '';
   if (pr) pr.style.display = m === 'relay' ? 'none' : '';
+  if (tr) tr.style.display = m === 'ssh' ? 'none' : '';
+  if (sb) sb.hidden = m !== 'ssh';
+  if (ur) ur.hidden = m !== 'ssh';
+  const port = document.getElementById('clPort');
+  if (port && m === 'ssh') port.value = '22';
+  else if (port && (port.value === '22' || !port.value) && m !== 'ssh') port.value = '443';
+  const scheme = document.getElementById('clScheme');
+  if (scheme) scheme.disabled = m === 'ssh';
+  const label = document.getElementById('clKeyLabel');
+  const key = document.getElementById('clKey');
+  const hint = document.getElementById('clKeyHint');
+  if (label) label.textContent = m === 'ssh' ? '密码 / API Key' : (m === 'relay' ? '中继接入口令' : '口令 / API Key');
+  if (key) key.placeholder = m === 'ssh'
+    ? '填 SSH 密码或云端 API Key 其一即可（留空 = 不改）'
+    : (m === 'relay' ? '云端中继代理接入凭证（留空 = 不改）' : '填云端口令或 API Key 其一即可（留空 = 不改）');
+  if (hint) hint.textContent = m === 'relay'
+    ? '自动写入中继握手口令，加密保存'
+    : '自动识别 Bearer Token / X-API-Key / 访问口令，加密保存';
+  if (m === 'ssh') onSshAuth();
+}
+function onSshAuth() {
+  const a = document.getElementById('clSshAuth')?.value;
+  const pr = document.getElementById('clSshPassRow');
+  const kr = document.getElementById('clSshKeyRow');
+  const fr = document.getElementById('clSshPhraseRow');
+  if (pr) pr.hidden = a !== 'password';
+  if (kr) kr.hidden = a !== 'private_key';
+  if (fr) fr.hidden = a !== 'private_key';
+}
+async function readSshKeyFile(input) {
+  const f = input.files?.[0]; if (!f) return;
+  const el = document.getElementById('clSshKey');
+  if (el) el.value = await f.text();
+  input.value = '';
+  xToast('已读取私钥：' + f.name);
+}
+async function restoreCloudAuth() {
+  // 已切换云端但本标签页 sessionStorage 无 Key 时，从本机配置恢复一次（绕过云端重定向）
+  if (!apiBase() || sessionStorage.getItem(CLOUD_KEY_KEY)) return;
+  try {
+    const origin = location.origin;
+    const d = await fetch(`${origin}/api/cloud/links${P()}`).then(r => r.json());
+    if (d.active_id) {
+      const a = await fetch(`${origin}/api/cloud/links/${encodeURIComponent(d.active_id)}/activate${P()}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json());
+      if (a.api_key) setCloudApiKey(a.api_key, a.api_key_header || 'auto');
+    }
+  } catch (e) { /* 本机不可达时沿用 ?password= 兜底 */ }
 }
 async function loadCloudLinks() {
   try {
-    const r = await fetch(`/api/cloud/links${P()}`);
+    const r = await fetch(`${location.origin}/api/cloud/links${P()}`);
     if (!r.ok) return;
     cloudData = await r.json();
     renderCloudLinks();
+    restoreCloudAuth();
   } catch (e) { /* 静默 */ }
 }
 function renderCloudLinks() {
@@ -1312,15 +1380,16 @@ function renderCloudLinks() {
       return `<div class="cloud-link-row">
         <span class="cl-nm">${escapeHtml(l.name)}</span>
         <span class="st ${on ? 'st-yes' : 'st-no'}">${on ? '● 在线' : '○ 离线'}</span>
-        <span class="cl-meta">${escapeHtml(l.mode_name)} · ${escapeHtml(l.mode === 'relay' ? 'relay:' + (l.relay_id || l.id) : cloudUrl(l))}${l.latency_ms != null ? ' · ' + l.latency_ms + 'ms' : ''}${l.error ? '<br><span style="color:var(--amber)">' + escapeHtml(l.error) + '</span>' : ''}</span>
+        <span class="cl-meta">${escapeHtml(l.mode_name)} · ${escapeHtml(l.mode === 'relay' ? 'relay:' + (l.relay_id || l.id) : (l.mode === 'ssh' ? `${l.username || ''}@${l.host}:${l.port || 22}` : cloudUrl(l)))}${l.latency_ms != null ? ' · ' + l.latency_ms + 'ms' : ''}${l.api_key_configured ? ' · <b>API Key ' + escapeHtml(l.api_key_masked || '••••••') + '</b>' : ''}${l.mode === 'ssh' && l.port_forward_rules?.length ? '<br><span class="cfg-hint">端口转发：' + escapeHtml(l.port_forward_rules.map(r => `${r.direction} ${r.listen_port}:${r.target_host}:${r.target_port}`).join('，')) + '</span>' : ''}${l.error ? '<br><span style="color:var(--amber)">' + escapeHtml(l.error) + '</span>' : ''}</span>
         <span class="cl-actions">
           <button class="mini" onclick="testCloudLink('${escapeAttr(l.id)}')">测试连接</button>
           <button class="mini" onclick="activateCloud('${escapeAttr(l.id)}')">${cloudData.active_id === l.id ? '✓ 当前连接' : '设为当前'}</button>
           ${l.mode === 'relay' ? `<button class="mini" onclick="showRelayCmd('${escapeAttr(l.id)}')">中继命令</button>` : ''}
+          ${l.mode === 'ssh' ? `<button class="mini" onclick="showSshCmd('${escapeAttr(l.id)}')">SSH 命令</button>` : ''}
           <button class="mini" onclick="deleteCloudLink('${escapeAttr(l.id)}')">删除</button>
         </span>
       </div>`;
-    }).join('') || '<p class="cfg-tip">还没有配置云服务器连接。选择上方三种方式之一添加，后台自动探活与重连。</p>';
+    }).join('') || '<p class="cfg-tip">还没有配置云服务器连接。选择上方四种方式之一添加，后台自动探活与重连。</p>';
   }
   renderCloudIndicator();
 }
@@ -1335,22 +1404,46 @@ function renderCloudIndicator() {
   el.innerHTML = `<span class="dot"></span>${escapeHtml(l ? l.name : '已连接云端')} · ${base ? '已切换' : '本机'}`;
 }
 async function saveCloudLink() {
+  const get = id => document.getElementById(id)?.value?.trim() || '';
+  const mode = get('clMode') || 'direct';
+  const secret = get('clKey');                       // 普通用户只需填这一个凭证
+  const apiKey = get('clApiKey') || secret;          // 单独 API Key 优先，否则复用主凭证
   const body = {
-    name: document.getElementById('clName')?.value,
-    mode: document.getElementById('clMode')?.value || 'direct',
-    host: document.getElementById('clHost')?.value,
-    port: document.getElementById('clPort')?.value || '443',
-    scheme: document.getElementById('clScheme')?.value || 'https',
-    token: document.getElementById('clToken')?.value,
+    name: get('clName') || `我的云服务器-${mode}`,
+    mode,
+    host: get('clHost'),
+    port: get('clPort') || (mode === 'ssh' ? '22' : '443'),
+    scheme: get('clScheme') || 'https',
+    token: get('clToken') || (mode === 'relay' ? secret : ''),
+    api_key: apiKey,
+    api_key_header: get('clApiKeyHeader') || 'auto',
     auto_reconnect: document.getElementById('clAuto')?.checked !== false,
   };
+  if (mode === 'ssh') {
+    Object.assign(body, {
+      username: get('clSshUser') || 'root',
+      auth_method: get('clSshAuth') || 'password',
+      password: get('clSshPass') || secret,
+      private_key: get('clSshKey'),
+      passphrase: get('clSshPhrase'),
+      proxy_jump: get('clSshJump'),
+      port_forwards: get('clSshForwards'),
+      host_key: get('clSshHostKey') || 'auto',
+      timeout: Number(get('clSshTimeout') || 10),
+      keepalive: Number(get('clSshKeepalive') || 30),
+      keepalive_count: Number(get('clSshKeepaliveCount') || 3),
+    });
+  }
   const r = await fetch(`/api/cloud/links${P()}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const d = await r.json();
   if (r.ok) {
-    document.getElementById('clToken').value = '';
-    xToast(`✓ 云连接已保存并探测：${d.link.status === 'online' ? '在线' : '待连接（自动重连中）'}`);
+    for (const id of ['clKey', 'clToken', 'clApiKey', 'clSshPass', 'clSshKey', 'clSshPhrase']) {
+      const el = document.getElementById(id); if (el) el.value = '';
+    }
+    if (apiKey) setCloudApiKey(apiKey, body.api_key_header);
+    xToast(`✓ 云连接已保存并探测：${d.link.status === 'online' ? '在线' : '待连接（自动重连中）'}` + (d.link.error ? ' · ' + d.link.error : ''));
     loadCloudLinks(); renderDiag();
   } else xToast('保存失败：' + (d.detail || r.status));
 }
@@ -1366,15 +1459,22 @@ async function activateCloud(id) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
   });
   if (!r.ok) { xToast('切换失败'); return; }
+  const act = await r.json();
   const l = (cloudData.links || []).find(x => x.id === id);
   if (!l) {
     localStorage.removeItem(CLOUD_BASE_KEY); localStorage.removeItem(CLOUD_PASS_KEY);
+    setCloudApiKey('');
     xToast('已回到本机中控台'); connect();
   } else if (l.mode === 'relay') {
+    setCloudApiKey('');
     xToast('反向中继由云端主动连入，本机保持当前入口；请点「中继命令」在云端运行代理');
+  } else if (l.mode === 'ssh') {
+    setCloudApiKey('');
+    showSshCmd(id);
   } else {
     localStorage.setItem(CLOUD_BASE_KEY, cloudUrl(l));
     localStorage.setItem(CLOUD_PASS_KEY, currentPassword() || '');
+    setCloudApiKey(act.api_key || '', act.api_key_header || 'auto');
     xToast(`✓ 已切换到云服务器：${l.name}`);
     connect(); checkVersion();
   }
@@ -1383,7 +1483,7 @@ async function activateCloud(id) {
 async function deleteCloudLink(id) {
   if (!confirm('确认删除这条云服务器连接？')) return;
   await fetch(`/api/cloud/links/${encodeURIComponent(id)}${P()}`, { method: 'DELETE' });
-  if (cloudData.active_id === id) { localStorage.removeItem(CLOUD_BASE_KEY); localStorage.removeItem(CLOUD_PASS_KEY); }
+  if (cloudData.active_id === id) { localStorage.removeItem(CLOUD_BASE_KEY); localStorage.removeItem(CLOUD_PASS_KEY); setCloudApiKey(''); }
   xToast('已删除'); loadCloudLinks();
 }
 async function showRelayCmd(id) {
@@ -1393,6 +1493,14 @@ async function showRelayCmd(id) {
     copyText(d.command);
     alert('云端反向中继启动命令（已复制）：\n\n' + d.command + '\n\n' + d.hint);
   }
+}
+async function showSshCmd(id) {
+  const r = await fetch(`/api/cloud/links/${encodeURIComponent(id)}/ssh-command${P()}`);
+  const d = await r.json();
+  if (d.ok) {
+    copyText(d.command);
+    alert('OpenSSH 原生隧道命令（已复制）：\n\n' + d.command + '\n\n' + d.hint);
+  } else xToast('获取 SSH 命令失败：' + (d.detail || r.status));
 }
 
 /* ---------- 覆盖设置中心打开/保存，原字段一项不减 ---------- */
@@ -1590,21 +1698,277 @@ async function delModel(key, m) {
     .then(r => r.json()).then(d => { modelHub = { ...modelHub, ...d }; renderProviderCards(); renderModelSelects(); xToast('已移除模型：' + m); });
 }
 
-/* ---------- 两套原生远控 ---------- */
+/* ---------- 两套原生远控：严格对齐官方源码的方式子面板 ---------- */
+let nativeSpecs = { crossdesk: [], rustdesk: [] };
+let nativeFacts = {};
+const nativeTab = { crossdesk: 'device_id', rustdesk: 'id_relay' };
+
+// 字段定义顺序与默认值严格对应 server/remote_native.py::_defaults()
+const NATIVE_FIELDS = {
+  crossdesk: {
+    device_id: [
+      ['device_id', '9 位设备 ID', 'text', '如：123456789'],
+      ['password', '6 位访问密码', 'text', '6 位数字或英文字母，区分大小写'],
+      ['server', '自建信令服务器', 'text', 'host:port[/path] 或 public（留空走官方）'],
+      ['turn_mode', 'TURN 模式', 'select', '0=关闭/1=自动/2=UDP中继/3=TCP中继/4=仅服务端中继', ['0', '1', '2', '3', '4']],
+      ['remember_password', '记住密码', 'check', ''],
+    ],
+    ip_direct: [
+      ['enable_ip_direct', '允许 IP 直连', 'check', ''],
+      ['ip_direct_only', '仅 IP 直连', 'check', ''],
+      ['host', '目标 IP / 域名 / mDNS', 'text', 'IPv4、IPv6、域名或 .local'],
+      ['port', '直连端口', 'number', '52888'],
+      ['password', '6 位数字密码', 'text', '仅 6 位数字'],
+      ['udp_port_range', 'UDP 端口范围', 'text', '可选'],
+    ],
+    web_client: [
+      ['url', 'Web 客户端入口', 'text', 'https://web.crossdesk.cn/'],
+      ['device_id', '9 位设备 ID', 'text', ''],
+      ['password', '6 位访问密码', 'text', ''],
+    ],
+    cli_mcp: [
+      ['mcp_path', 'MCP 包路径', 'text', '可选：crossdesk-mcp 本地路径'],
+      ['cli_path', 'CLI 可执行路径', 'text', '可选'],
+      ['mode', '运行模式', 'select', '', ['view', 'bridge', 'agent']],
+      ['connection', '连接类型', 'select', '', ['device_id', 'ip']],
+      ['device_id', '9 位设备 ID', 'text', 'connection=device_id 时使用'],
+      ['host', '目标主机', 'text', 'connection=ip 时使用'],
+      ['port', '端口', 'number', '52888'],
+      ['force_relay', '强制中继', 'check', ''],
+    ],
+    proxy: [
+      ['type', '代理类型', 'select', '', ['http', 'socks5']],
+      ['host', '代理主机', 'text', ''],
+      ['port', '代理端口', 'number', '1080 / 8080'],
+      ['username', '代理用户名', 'text', ''],
+      ['password', '代理密码', 'text', ''],
+      ['mode', '代理范围', 'select', 'full 需 TURN/TCP=2 或 3', ['signaling', 'full']],
+    ],
+    trusted_devices: [
+      ['pairing_info', '配对信息（复制粘贴）', 'text', '官方为复制粘贴配对，非扫码'],
+      ['only_trusted', '仅允许可信设备', 'check', ''],
+      ['devices_json', '可信设备清单 JSON', 'text', '可选'],
+    ],
+  },
+  rustdesk: {
+    id_relay: [
+      ['id', '设备 ID', 'text', 'RustDesk 原生 ID'],
+      ['password', '访问密码', 'password', '留空 = 不改已保存密码'],
+      ['custom_rendezvous_server', 'custom-rendezvous-server', 'text', '自建 hbbs 地址'],
+      ['relay_server', 'relay-server', 'text', '自建 hbbr 地址'],
+      ['api_server', 'api-server', 'text', '可选'],
+      ['key', 'key（公钥）', 'text', '自建中继公钥'],
+      ['direct_server', 'direct-server', 'check', 'Y/N'],
+      ['relay', '强制中继', 'check', ''],
+      ['two_factor_code', '2FA 验证码', 'text', '可选'],
+    ],
+    tcp_tunnel: [
+      ['enable_tunnel', 'enable-tunnel', 'select', 'Y/N', ['N', 'Y']],
+      ['target', '目标地址', 'text', '如 127.0.0.1 或 192.168.1.10'],
+      ['port', '目标端口', 'number', '3389'],
+      ['rdp', 'RDP 模式', 'check', ''],
+      ['username', '用户名', 'text', '可选'],
+    ],
+    proxy: [
+      ['proxy', 'Socks5/Http(s) Proxy', 'text', 'host:port'],
+      ['username', '用户名', 'text', ''],
+      ['password', '密码', 'password', ''],
+    ],
+    web_console: [
+      ['api_server', 'api-server', 'text', 'RustDesk API Server / Web Console 地址'],
+    ],
+    qr_config: [
+      ['host', 'host', 'text', ' rendezvous 服务器'],
+      ['relay', 'relay', 'text', '中继服务器'],
+      ['api', 'api', 'text', 'API 服务器'],
+      ['key', 'key', 'text', '公钥'],
+      ['share_code', 'config= 分享码', 'text', '反转 base64 JSON（由下方按钮生成）'],
+    ],
+    uri_links: [
+      ['template', 'URI 模板', 'text', 'rustdesk://connection/new/{id}'],
+      ['connection_type', '连接类型', 'select', '', ['remote', 'file_transfer', 'port_forward', 'rdp', 'terminal']],
+    ],
+  },
+};
+
+function nativeFieldHtml(v, method, def, m) {
+  const [k, label, type, ph, opts] = def;
+  const val = m[k];
+  const id = `nf_${v}_${method}_${k}`;
+  const secret = ['password', 'proxy_password'].includes(k);
+  if (type === 'check') {
+    return `<label class="chk nf-chk"><input type="checkbox" id="${id}" ${val ? 'checked' : ''}> ${escapeHtml(label)}</label>`;
+  }
+  if (type === 'select') {
+    return `<div class="nf-field"><label for="${id}">${escapeHtml(label)}</label>
+      <select id="${id}">${(opts || []).map(o => `<option value="${escapeAttr(o)}" ${String(val) === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select></div>`;
+  }
+  const shown = secret ? '' : (val ?? '');
+  return `<div class="nf-field"><label for="${id}">${escapeHtml(label)}</label>
+    <input id="${id}" type="${type === 'password' ? 'password' : (type === 'number' ? 'number' : 'text')}"
+      data-secret="${secret ? '1' : ''}" value="${escapeAttr(shown)}"
+      placeholder="${escapeAttr(secret && val ? '已配置（留空不改）' : (ph || ''))}"></div>`;
+}
+
+function renderNativeFacts(vendor) {
+  const box = document.getElementById(vendor === 'crossdesk' ? 'cdFacts' : 'rdFacts');
+  const facts = nativeFacts?.[vendor] || {};
+  if (!box) return;
+  box.innerHTML = Object.entries(facts).map(([k, f]) =>
+    `<div class="fact-row"><span class="fact-tag no">✗ 原生无「${escapeHtml(f.label)}」</span>
+      <span>${escapeHtml(f.reason)} <em>${escapeHtml(f.source)}</em></span></div>`).join('')
+    + `<div class="fact-row hint">SSH 隧道连接已在「☁ 云服务器连接 · ④ SSH 隧道连接」中按 OpenSSH 原生字段独立提供。</div>`;
+}
+function renderNativeMethodTabs(vendor) {
+  const box = document.getElementById(vendor === 'crossdesk' ? 'cdMethodTabs' : 'rdMethodTabs');
+  const specs = nativeSpecs[vendor] || [];
+  if (!box || !specs.length) return;
+  if (!specs.some(s => s.key === nativeTab[vendor])) nativeTab[vendor] = specs[0].key;
+  box.innerHTML = specs.map((s, i) =>
+    `<button class="nm-tab ${s.key === nativeTab[vendor] ? 'on' : ''}" onclick="selectNativeTab('${vendor}','${escapeAttr(s.key)}')">${i + 1}. ${escapeHtml(s.name)}${s.default ? ' ★默认' : ''}</button>`).join('');
+  renderNativeMethodPanel(vendor);
+}
+function selectNativeTab(vendor, key) {
+  nativeTab[vendor] = key;
+  renderNativeMethodTabs(vendor);
+}
+function renderNativeMethodPanel(vendor) {
+  const box = document.getElementById(vendor === 'crossdesk' ? 'cdMethodPanel' : 'rdMethodPanel');
+  if (!box) return;
+  const key = nativeTab[vendor];
+  const spec = (nativeSpecs[vendor] || []).find(s => s.key === key);
+  if (!spec) return;
+  const m = remoteNative?.[vendor]?.methods?.[key] || {};
+  const fields = NATIVE_FIELDS[vendor]?.[key] || [];
+  box.innerHTML = `<div class="nm-head"><b>${escapeHtml(spec.name)}</b>
+      <span class="cfg-hint">源码：${escapeHtml(spec.source)}</span></div>
+    <div class="nm-desc">原生字段：${escapeHtml(spec.fields)}</div>
+    <div class="nf-grid">${fields.map(f => nativeFieldHtml(vendor, key, f, m)).join('')}</div>
+    <div class="nm-actions">
+      <label class="chk nf-chk"><input type="checkbox" id="nf_${vendor}_${key}_enabled" ${m.enabled ? 'checked' : ''}> 启用此原生方式</label>
+      <button class="primary" onclick="saveNativeMethod('${vendor}','${escapeAttr(key)}')">保存本方式</button>
+      <button class="mini" onclick="testNativeMethod('${vendor}','${escapeAttr(key)}')">🔌 测试本方式</button>
+      ${key === 'qr_config' && vendor === 'rustdesk' ? '<button class="mini" onclick="showRustQr()">生成服务器配置二维码</button>' : ''}
+      <span class="nm-status" id="nmStatus_${vendor}_${key}"></span>
+    </div>`;
+}
+function collectNativeMethod(vendor, key) {
+  const m = {};
+  for (const def of (NATIVE_FIELDS[vendor]?.[key] || [])) {
+    const [k, , type] = def;
+    const el = document.getElementById(`nf_${vendor}_${key}_${k}`);
+    if (!el) continue;
+    if (type === 'check') m[k] = el.checked;
+    else if (type === 'number') m[k] = Number(el.value || 0);
+    else if (el.dataset.secret === '1' && !el.value.trim()) continue;
+    else m[k] = el.value.trim();
+  }
+  const en = document.getElementById(`nf_${vendor}_${key}_enabled`);
+  if (en) m.enabled = en.checked;
+  return m;
+}
+async function saveNativeMethod(vendor, key) {
+  const payload = { methods: { [key]: collectNativeMethod(vendor, key) } };
+  const r = await fetch(`/api/remote/native/${vendor}${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  if (r.ok) {
+    remoteNative = await r.json();
+    const st = document.getElementById(`nmStatus_${vendor}_${key}`);
+    if (st) st.textContent = '✓ 已保存（敏感字段加密落库）';
+    renderNativeList(vendor); renderNativeLogs(vendor);
+    xToast('原生方式配置已保存');
+  } else xToast('保存失败：' + r.status);
+}
+async function testNativeMethod(vendor, key) {
+  const payload = key ? { method: key, methods: { [key]: collectNativeMethod(vendor, key) } } : {};
+  const r = await fetch(`/api/remote/native/${vendor}/test${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const d = await r.json();
+  const st = key ? document.getElementById(`nmStatus_${vendor}_${key}`) : null;
+  const txt = `${d.ok ? '✓ 测试通过' : '✗ 测试异常'}：${d.message}`;
+  if (st) st.textContent = txt;
+  xToast((vendor === 'crossdesk' ? 'CrossDesk' : 'RustDesk') + ' ' + txt);
+  if (r.ok) { loadRemoteNative(); }
+}
+function renderNativeLogs(vendor) {
+  const box = document.getElementById(vendor === 'crossdesk' ? 'cdLogs' : 'rdLogs');
+  if (!box) return;
+  box.innerHTML = (remoteNative?.[vendor]?.logs || []).map(l =>
+    `<div class="${l.ok ? '' : 'log-err'}">[${escapeHtml(l.at)}] ${l.ok ? '✓' : '✗'} ${escapeHtml(l.action)} · ${escapeHtml(l.message)}</div>`).join('')
+    || '<div class="cfg-hint">暂无配置日志</div>';
+}
+async function exportNative(vendor) {
+  const r = await fetch(`/api/remote/native/${vendor}/export${P()}`);
+  const d = await r.json();
+  if (!d.ok) { xToast('导出失败：' + r.status); return; }
+  copyText(d.content);
+  const qr = d.qr_data_url ? `<img class="qr-preview" src="${d.qr_data_url}" alt="RustDesk 服务器配置二维码"><div class="cfg-hint">config=${escapeHtml(d.share_code || '')}</div>` : '';
+  alert(`${d.filename}（内容已复制）：\n\n${d.content}\n\n${d.hint}` + (d.prefixed ? `\n\n服务器配置分享码：config=${d.share_code}` : ''));
+  if (qr) showNativeModal(`${d.filename} · 原生配置二维码`, qr);
+}
+async function importNative(vendor, input) {
+  const f = input.files?.[0]; if (!f) return;
+  try {
+    const content = await f.text();
+    const r = await fetch(`/api/remote/native/${vendor}/import${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
+    const d = await r.json();
+    xToast(r.ok ? `✓ 已导入 ${d.imported.length} 项原生配置：${d.imported.join(', ')}` : '导入失败：' + (d.detail || r.status));
+    if (r.ok) { remoteNative = d; loadRemoteNative(); }
+  } catch (e) { xToast('导入失败：' + e); }
+  input.value = '';
+}
+async function showRustQr() {
+  const g = k => document.getElementById(`nf_rustdesk_qr_config_${k}`)?.value || '';
+  const r = await fetch(`/api/remote/native/rustdesk/qr-config${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ host: g('host'), relay: g('relay'), api: g('api'), key: g('key') }) });
+  const d = await r.json();
+  if (!d.ok) { xToast('生成失败：' + (d.detail || r.status)); return; }
+  const el = document.getElementById('nf_rustdesk_qr_config_share_code');
+  if (el) el.value = d.share_code;
+  await fetch(`/api/remote/native/rustdesk${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ methods: { qr_config: collectNativeMethod('rustdesk', 'qr_config') } }) });
+  showNativeModal('RustDesk 服务器配置二维码（非扫码连接设备）',
+    `<img class="qr-preview" src="${d.qr_data_url}" alt="服务器配置二维码">
+     <p class="cfg-tip">原生用途：被控端扫码导入服务器配置。源码：${escapeHtml(d.source)}</p>
+     <div class="mono" style="word-break:break-all;font-size:11px">config=${escapeHtml(d.share_code)}</div>`);
+}
+function showNativeModal(title, html) {
+  let m = document.getElementById('nativeModal');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'nativeModal'; m.className = 'hw-modal';
+    m.onclick = e => { if (e.target === m) m.hidden = true; };
+    m.innerHTML = `<div class="hw-dialog"><div class="hw-dialog-head"><h3></h3><button onclick="document.getElementById('nativeModal').hidden=true">✕</button></div><div class="hw-dialog-body"></div></div>`;
+    document.body.appendChild(m);
+  }
+  m.querySelector('h3').textContent = title;
+  m.querySelector('.hw-dialog-body').innerHTML = html;
+  m.hidden = false;
+}
+
 async function loadRemoteNative() {
   try {
-    const r = await fetch(`/api/remote/native${P()}`);
+    const [r, s] = await Promise.all([
+      fetch(`/api/remote/native${P()}`),
+      fetch(`/api/remote/native/methods${P()}`),
+    ]);
     if (!r.ok) return;
     remoteNative = await r.json();
+    if (s.ok) {
+      const specs = await s.json();
+      nativeSpecs = specs.methods || {};
+      nativeFacts = specs.native_facts || {};
+    }
   } catch (e) { return; }
   for (const v of ['crossdesk', 'rustdesk']) {
     const role = document.getElementById(v === 'crossdesk' ? 'cdRole' : 'rdRole');
     if (role) role.value = remoteNative.primary === v ? 'primary' : 'fallback';
-    const cfg = remoteNative[v] || {};
-    const put = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null) el.value = val; };
-    if (v === 'crossdesk') { put('cdMcpPath', cfg.mcp_path || ''); put('cdUriTpl', cfg.uri_template || ''); }
-    else { put('rdRelay', cfg.relay_server || ''); put('rdRelayPort', cfg.relay_port || 21115); put('rdPubKey', cfg.public_key || ''); put('rdUriTpl', cfg.uri_template || ''); }
+    renderNativeFacts(v);
+    renderNativeMethodTabs(v);
     renderNativeList(v);
+    renderNativeLogs(v);
   }
 }
 function renderNativeList(vendor) {
@@ -1626,7 +1990,7 @@ function renderNativeList(vendor) {
       <input type="${isCd ? 'text' : 'password'}" data-nf="password" value="" placeholder="${dev.password_configured ? '密码已配置（留空不改）' : '访问密码'}">
       ${isCd
         ? `<input type="text" data-nf="ip" value="${escapeAttr(dev.ip || '')}" placeholder="设备 IP（可选）">
-           <input type="number" data-nf="port" value="${escapeAttr(dev.port || 9100)}" placeholder="端口 9100">`
+           <input type="number" data-nf="port" value="${escapeAttr(dev.port || 52888)}" placeholder="端口 52888">`
         : `<input type="text" data-nf="relay_server" value="${escapeAttr(dev.relay_server || '')}" placeholder="专属中继（可选）">`}
       <button class="mini" onclick="saveNativeDevice('${vendor}','${escapeAttr(did)}',this)">保存</button>
       <button class="mini" onclick="copyText('${escapeAttr(dev.id || '')}')">复制 ID</button>
@@ -1635,14 +1999,9 @@ function renderNativeList(vendor) {
   </div>`).join('') || `<p class="cfg-tip">还没有 ${isCd ? 'CrossDesk MCP' : 'RustDesk'} 设备凭据，点右上角 ＋ 新增。</p>`;
 }
 async function saveNativeGlobal(vendor) {
-  const payload = vendor === 'crossdesk'
-    ? { mcp_path: document.getElementById('cdMcpPath')?.value || '', uri_template: document.getElementById('cdUriTpl')?.value || '' }
-    : { relay_server: document.getElementById('rdRelay')?.value || '', relay_port: Number(document.getElementById('rdRelayPort')?.value || 21115),
-        public_key: document.getElementById('rdPubKey')?.value || '', uri_template: document.getElementById('rdUriTpl')?.value || '' };
-  try {
-    const r = await fetch(`/api/remote/native/${vendor}${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (r.ok) { remoteNative = await r.json(); xToast('原生远控全局设置已保存'); }
-  } catch (e) { xToast('保存失败：' + e); }
+  // 兼容旧入口：实际配置已拆解到各原生方式子面板
+  await loadRemoteNative();
+  xToast('请使用各原生连接方式子面板保存配置');
 }
 async function setNativeRole(vendor, role) {
   const other = vendor === 'crossdesk' ? 'rustdesk' : 'crossdesk';
@@ -1711,7 +2070,12 @@ async function openNativeUri(vendor, did) {
   try {
     const r = await fetch(`/api/remote/native/${vendor}/uri/${encodeURIComponent(did)}${P()}`);
     const d = await r.json();
-    if (!d.ok) { xToast(d.detail || '未配置原生凭据'); return; }
+    if (!d.ok) {
+      xToast('原生无此 URI scheme，见说明');
+      showNativeModal('原生连接入口说明', `<p>${escapeHtml(d.message || d.detail || '未配置原生凭据')}</p>
+        <p class="cfg-tip">CrossDesk 原生通过桌面客户端 / Web 客户端输入 9 位 ID + 6 位密码，或使用 CLI / MCP 连接，不自创 crossdesk:// 协议。</p>`);
+      return;
+    }
     copyText(d.uri);
     xToast('已复制原生连接地址，正在拉起客户端…');
     window.open(d.uri, '_blank');

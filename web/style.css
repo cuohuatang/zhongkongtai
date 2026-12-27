@@ -666,3 +666,49 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
 .native-fields{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .native-fields input{flex:1 1 130px;min-width:110px;max-width:260px}
 .native-status{margin-top:6px;font-size:11.5px;color:var(--teal)}
+
+/* ---------- V0.1.1：原生方式子面板 / 源码事实 / 云 SSH ---------- */
+.facts-box{border:1px dashed var(--line);border-radius:9px;background:var(--panel2);padding:8px 10px;margin-bottom:10px}
+.fact-row{display:flex;gap:8px;align-items:flex-start;font-size:10.5px;color:var(--fg3);line-height:1.55;margin-bottom:5px}
+.fact-row em{font-style:normal;opacity:.78}
+.fact-row.hint{color:var(--blue);margin-bottom:0}
+.fact-tag{flex:0 0 auto;font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px}
+.fact-tag.no{background:rgba(255,138,148,.14);color:var(--red);border:1px solid rgba(255,138,148,.35)}
+.nm-tabs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px}
+.nm-tab{border:1px solid var(--line);background:var(--card);color:var(--fg2);border-radius:7px;
+  padding:6px 9px;font-size:11px;cursor:pointer;font-family:inherit;transition:.15s}
+.nm-tab:hover{border-color:var(--blue);color:var(--blue)}
+.nm-tab.on{background:var(--blue-soft);border-color:var(--blue);color:var(--blue);font-weight:700}
+.nm-panel{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:11px 12px;margin-bottom:12px}
+.nm-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.nm-head b{font-size:12.5px;color:var(--fg)}
+.nm-desc{font-size:10.5px;color:var(--fg3);margin-bottom:10px;line-height:1.5}
+.nf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+.nf-field{display:flex;flex-direction:column;gap:3px}
+.nf-field label{font-size:10.5px;color:var(--fg3)}
+.nf-field input,.nf-field select{width:100%;min-width:0}
+.nf-chk{font-size:11.5px;color:var(--fg2);display:inline-flex;align-items:center;gap:5px;align-self:end;padding-bottom:7px}
+.nm-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:11px;padding-top:10px;border-top:1px solid var(--line)}
+.nm-status{font-size:11px;color:var(--teal);flex:1 1 180px}
+.log-details{margin-top:10px;font-size:11.5px;color:var(--fg3)}
+.log-details summary{cursor:pointer;padding:4px 0;color:var(--fg2);font-weight:600}
+.log-box{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:8px 10px;
+  max-height:150px;overflow:auto;font-size:10.5px;line-height:1.6;margin-top:5px}
+.log-box .log-err{color:var(--amber)}
+.qr-preview{display:block;max-width:220px;max-height:220px;margin:8px auto;background:#fff;padding:8px;border-radius:8px}
+.cloud-modes{grid-template-columns:repeat(4,1fr)}
+.adv-box{border:1px dashed var(--line);border-radius:9px;padding:8px 11px;margin:8px 0 10px;background:var(--panel2)}
+.adv-box summary{cursor:pointer;font-size:11px;color:var(--fg3);font-weight:600;user-select:none}
+.adv-box summary:hover{color:var(--blue)}
+.adv-box[open] summary{margin-bottom:10px;color:var(--blue)}
+.ssh-box{border:1px solid var(--blue-line);background:var(--blue-soft);border-radius:10px;padding:10px 12px;margin:4px 0 10px}
+.ssh-title{font-size:11.5px;font-weight:700;color:var(--blue);margin-bottom:9px}
+.ssh-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+.ssh-grid .cfg-line{display:flex;flex-direction:column;align-items:stretch;gap:3px;margin:0}
+.ssh-grid .cfg-line label{font-size:10.5px;color:var(--fg3);min-width:0}
+.ssh-grid .cfg-line input,.ssh-grid .cfg-line select,.ssh-grid .cfg-line textarea{width:100%;min-width:0}
+.ssh-grid .ssh-wide{grid-column:1 / -1}
+@media(max-width:900px){
+  .nf-grid,.ssh-grid{grid-template-columns:1fr}
+  .cloud-modes{grid-template-columns:repeat(2,1fr)}
+}

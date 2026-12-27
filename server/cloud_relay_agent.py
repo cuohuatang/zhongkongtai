@@ -31,7 +31,7 @@ except ImportError:
 
 def hardware() -> dict:
     out = {"os": platform.platform(), "arch": platform.machine(),
-           "machine": platform.node(), "agent_version": "V0.1.0", "mode": "relay"}
+           "machine": platform.node(), "agent_version": "V0.1.1", "mode": "relay"}
     if psutil is not None:
         try:
             out["cpu"] = platform.processor() or platform.machine()

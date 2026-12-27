@@ -2,11 +2,12 @@
 
 原则：
 - 当前版本读仓库根 VERSION 文件（四方同步的唯一事实来源）
-- 远端最新版本查 GitHub Release（公开 API，无需凭证）
+- 远端最新版本查 GitHub Release（存在本地 token 时自动带认证，避免 403）
 - 更新 = git fetch + checkout 最新 tag + pip install + 自动重启，全程通过 WebSocket 推送百分比进度
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -40,9 +41,16 @@ def check_remote() -> dict[str, Any]:
     """返回 {latest, update_available, error}。"""
     current = read_version()
     try:
+        headers = {"Accept": "application/vnd.github+json"}
+        tok = os.environ.get("GITHUB_TOKEN", "").strip()
+        tok_file = Path.home() / ".zk_github_token"
+        if not tok and tok_file.exists():
+            tok = tok_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
         r = httpx.get(
             f"https://api.github.com/repos/{REPO}/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
+            headers=headers,
             timeout=3,
         )
         if r.status_code == 200:
