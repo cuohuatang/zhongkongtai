@@ -11,15 +11,28 @@ function setPassword() {
 }
 
 function switchView(view) {
+  if (view === 'chat') { toggleRightPane(true); return; }
   currentView = view;
+  const shell = document.getElementById('shell');
+  if (shell) shell.classList.remove('expanded');
+  const btn = document.getElementById('toggleRight');
+  if (btn) btn.textContent = '⇥ 展开右栏';
   document.querySelectorAll('.vt').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.getElementById('view-wall').classList.toggle('active', view === 'wall');
   document.getElementById('view-deck').classList.toggle('active', view === 'deck');
-  const chatEl = document.getElementById('view-chat');
-  if (chatEl) chatEl.classList.toggle('active', view === 'chat');
-  if (view === 'chat') loadChat();
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   render();
+}
+
+/** 顶部展开/收起：展开时右侧 DSH-Go 对话栏占满全宽，收起后恢复左右两栏 */
+function toggleRightPane(forceExpand) {
+  const shell = document.getElementById('shell');
+  const btn = document.getElementById('toggleRight');
+  if (!shell) return;
+  const expand = forceExpand === true ? true : !shell.classList.contains('expanded');
+  shell.classList.toggle('expanded', expand);
+  if (btn) btn.textContent = expand ? '⌅ 收起右栏' : '⇥ 展开右栏';
+  if (expand) loadChat(); else render();
 }
 
 function connect() {
@@ -383,6 +396,8 @@ function escapeAttr(s) { return escapeHtml(s); }
 
 const initialHash = location.hash;                          // 先记住，switchView 会改写 hash
 switchView(initialHash === '#deck' ? 'deck' : 'wall');       // 支持 #deck / #wall 直达视图
+if (initialHash === '#chat') toggleRightPane(true);          // #chat 直达即展开右栏
+loadChat();                                                 // 右栏常驻，启动即加载对话历史
 if (initialHash === '#settings') openSettings();             // 支持 #settings 直达设置
 connect();
 

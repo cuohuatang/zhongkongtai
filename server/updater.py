@@ -43,7 +43,7 @@ def check_remote() -> dict[str, Any]:
         r = httpx.get(
             f"https://api.github.com/repos/{REPO}/releases/latest",
             headers={"Accept": "application/vnd.github+json"},
-            timeout=10,
+            timeout=3,
         )
         if r.status_code == 200:
             latest = str(r.json().get("tag_name", "")).strip()

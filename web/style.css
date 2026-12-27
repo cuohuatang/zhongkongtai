@@ -225,3 +225,52 @@ footer{border-top:1px solid var(--line);padding-top:18px;color:var(--fg3);font-s
 .chat-input input{flex:1;background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--tx);border-radius:10px;padding:12px;font-size:14px;outline:none}
 .chat-input input:focus{border-color:var(--teal)}
 .chat-send{border:0;border-radius:10px;padding:10px 22px;background:linear-gradient(90deg,var(--teal),var(--violet));color:#08121f;font-weight:700}
+
+/* ---------- 方案 A：DSH-Go 原生雾蓝 · 左右双栏（V0.0.8） ---------- */
+:root{
+  --mut:#8b9bbc; --tx:#e8edfb;
+  --blue:#4d6bfe; --blue-soft:rgba(77,107,254,.18); --blue-line:rgba(77,107,254,.32);
+  --panel:#151f35; --panel2:#1c2942;
+}
+body{background:radial-gradient(1000px 600px at 10% -5%,#1b2a5e 0%,transparent 55%),#0e1526}
+header{background:rgba(14,21,38,.88);border-bottom:1px solid var(--blue-line);padding:11px 20px;gap:12px}
+.brand{font-size:17px;letter-spacing:.2px}
+.ver{color:#9fb2ff;border-color:var(--blue-line);background:var(--blue-soft)}
+.pane-toggle{background:var(--blue);color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:8px;
+  padding:7px 14px;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit;box-shadow:0 2px 10px rgba(77,107,254,.35)}
+.pane-toggle:hover{filter:brightness(1.12)}
+.vt.active{background:var(--blue-soft);color:#9fb2ff}
+main.shell{display:flex;max-width:none;margin:0;padding:0;height:calc(100vh - 59px)}
+.left-pane{flex:1.35;min-width:0;overflow-y:auto;padding:16px 22px 24px;scrollbar-width:thin}
+.left-pane .viewtabs{margin-bottom:14px;display:inline-flex}
+.left-pane .stats{margin-bottom:16px}
+.stat{background:var(--panel);border-color:var(--blue-line)}
+.right-pane{flex:1;min-width:340px;background:linear-gradient(180deg,#151f35 0%,#10182b 100%);
+  border-left:1px solid var(--blue-line);display:flex;flex-direction:column;transition:flex .28s ease}
+.dsh-bar{display:flex;align-items:center;gap:8px;padding:11px 16px;border-bottom:1px solid var(--blue-line);
+  background:rgba(77,107,254,.07)}
+.dsh-mark{color:var(--blue);font-size:16px}
+.dsh-title{font-weight:750;font-size:13.5px;color:#e8edfb}
+.dsh-sub{font-size:11px;color:var(--mut);margin-left:2px}
+.dsh-dots{margin-left:auto;display:flex;gap:5px}
+.dsh-dots i{width:7px;height:7px;border-radius:50%;background:var(--blue);opacity:.35}
+.dsh-dots i:first-child{opacity:1}
+#view-chat{display:flex !important;flex:1;min-height:0;height:auto;max-width:none;margin:0;width:100%}
+#view-chat .chat-head{padding:12px 16px 8px;border-bottom:1px solid rgba(255,255,255,.06)}
+#view-chat .chat-head span:first-child{font-size:14px;color:#e8edfb}
+#view-chat .chat-list{padding:12px 16px}
+#view-chat .chat-msg.me .bubble{background:var(--blue);color:#fff;border-bottom-right-radius:4px}
+#view-chat .chat-msg.bot .bubble{background:var(--panel2);border:1px solid var(--blue-line);border-bottom-left-radius:4px}
+#view-chat .chat-input{padding:12px 16px;border-top:1px solid var(--blue-line);background:rgba(14,21,38,.45)}
+#view-chat .chat-input select,#view-chat .chat-input input{background:var(--panel2);border-color:var(--blue-line);color:var(--tx)}
+#view-chat .chat-input input:focus{border-color:var(--blue)}
+#view-chat .chat-send{background:var(--blue);color:#fff;font-weight:700}
+main.shell.expanded .left-pane{display:none}
+main.shell.expanded .right-pane{flex:1;min-width:0}
+@media(max-width:900px){
+  main.shell{flex-direction:column;height:auto}
+  .left-pane{flex:none;overflow:visible;padding:14px}
+  .right-pane{flex:none;min-width:0;height:70vh;border-left:0;border-top:1px solid var(--blue-line)}
+  main.shell.expanded .right-pane{height:calc(100vh - 59px)}
+}
+[hidden]{display:none !important}

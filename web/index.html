@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>智能体中控台 · V0.04</title>
+<title>智能体中控台 · DSH-Go 双栏版</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#4fd1c5">
+<meta name="theme-color" content="#4d6bfe">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -14,11 +14,7 @@
   <div class="brand">⚡ 智能体中控台 <span class="ver" id="verBadge">—</span></div>
   <div class="upd-banner" id="updBanner" onclick="startUpdate()" hidden>🔄 有新版本 <b id="updVer"></b> · 点击在线更新</div>
   <div class="upd-progress" id="updProgress" hidden><div class="upd-bar"><div class="upd-fill" id="updFill"></div></div><div class="upd-text" id="updText">0%</div></div>
-  <nav class="viewtabs" id="viewtabs">
-    <button class="vt active" data-view="wall" onclick="switchView('wall')">🖥 桌面墙</button>
-    <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>
-    <button class="vt" data-view="chat" onclick="switchView('chat')">💬 Agent对话</button>
-  </nav>
+  <button class="pane-toggle" id="toggleRight" onclick="toggleRightPane()" title="展开/收起右侧 DSH-Go Agent 界面">⇥ 展开右栏</button>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
   <button class="mic" id="micBtn" onclick="toggleVoice()" title="按住或点击说话">🎤 语音</button>
   <button class="pw" id="setBtn" onclick="openSettings()">⚙ 设置</button>
@@ -91,7 +87,12 @@
   </aside>
 </div>
 
-<main>
+<main class="shell" id="shell">
+  <div class="left-pane">
+  <nav class="viewtabs" id="viewtabs">
+    <button class="vt active" data-view="wall" onclick="switchView('wall')">🖥 桌面墙</button>
+    <button class="vt" data-view="deck" onclick="switchView('deck')">📊 数据看板</button>
+  </nav>
   <!-- 统计条：两个视图共用 -->
   <section class="stats">
     <div class="stat"><b id="sTotal">0</b><small>设备总数</small></div>
@@ -114,24 +115,6 @@
     <div class="wallgrid" id="wallGrid"></div>
   </section>
 
-
-  <!-- 视图 C：Agent 对话（V0.0.6） -->
-  <section id="view-chat" class="view" style="display:none">
-    <div class="chat-wrap">
-      <div class="chat-head">
-        <span>💬 与中控台 Agent 对话</span>
-        <span class="chat-sub">由 DSH 底座执行 · 一句话即任务 · 敏感操作会先确认</span>
-      </div>
-      <div class="chat-list" id="chatList">
-        <div class="chat-msg bot"><div class="bubble">你好！我是中控台 Agent（DSH 底座）。直接说要做的事，比如：「把1号机关机」「查看2号机CPU」「打开3号机的计算器并截图」。需要在设置里开启 DSH 并填 Key 才能执行。</div></div>
-      </div>
-      <div class="chat-input">
-        <select id="chatDev"></select>
-        <input id="chatText" type="text" placeholder="输入指令，回车发送…" onkeydown="if(event.key==='Enter')sendChat()">
-        <button class="chat-send" onclick="sendChat()">发送</button>
-      </div>
-    </div>
-  </section>
 
   <!-- 视图 A：深色驾驶舱数据看板 -->
   <section id="view-deck" class="view">
@@ -156,6 +139,31 @@
   <footer>
     底座：DSH (DeepSeek Harness) · 远控：CrossDesk MCP · 开机：微联云开机卡 · 组网：Tailscale
   </footer>
+  </div><!-- /left-pane -->
+
+  <!-- 右侧常驻栏：嫁接的 DSH-Go 原生对话界面 -->
+  <aside class="right-pane" id="rightPane">
+    <div class="dsh-bar">
+      <span class="dsh-mark">◈</span>
+      <span class="dsh-title">DSH-Go Agent</span>
+      <span class="dsh-sub">蜂巢 · 原生对话 · MCP</span>
+      <span class="dsh-dots"><i></i><i></i><i></i></span>
+    </div>
+    <div class="chat-wrap" id="view-chat">
+      <div class="chat-head">
+        <span>💬 与智能体对话执行</span>
+        <span class="chat-sub">DSH 底座 · 一句话即任务 · 支持插话与审批</span>
+      </div>
+      <div class="chat-list" id="chatList">
+        <div class="chat-msg bot"><div class="bubble">你好！我是中控台 Agent（DSH 底座）。直接说要做的事，比如：「给 5 台电脑部署 Freefall」「把 1 号机关机」「查看 2 号机 CPU」。任务会实时同步到左侧任务流。</div></div>
+      </div>
+      <div class="chat-input">
+        <select id="chatDev"></select>
+        <input id="chatText" type="text" placeholder="对智能体说… 回车发送" onkeydown="if(event.key==='Enter')sendChat()">
+        <button class="chat-send" onclick="sendChat()">➤ 发送</button>
+      </div>
+    </div>
+  </aside>
 </main>
 
 <script src="/static/app.js"></script>

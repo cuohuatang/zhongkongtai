@@ -258,7 +258,7 @@ def make_qr(text: str, password: str | None = None):
 # ---------- 版本与在线更新（V0.0.5） ----------
 @app.get("/api/version")
 def version_check(password: str | None = None):
-    check_auth(password)
+    # 版本号与更新提示属公开信息，免认证以便首屏立即显示版本徽章
     return updater.check_remote()
 
 
