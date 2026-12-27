@@ -31,3 +31,13 @@ node_modules/
 mobile/android/.gradle/
 mobile/android/app/build/
 mobile/android/build/
+
+# ===== 嫁接的 DSH-Go Flutter 构建产物 =====
+third_party/dsh-Go/app/.dart_tool/
+third_party/dsh-Go/app/build/
+third_party/dsh-Go/app/.flutter-plugins
+third_party/dsh-Go/app/.flutter-plugins-dependencies
+third_party/dsh-Go/app/android/.gradle/
+third_party/dsh-Go/app/android/local.properties
+third_party/dsh-Go/app/android/app/build/
+
