@@ -62,9 +62,11 @@ if d.exists():
 PY
 
 echo "== [2/7] 本地提交与打 tag（不推送） =="
-git add -A
-git commit -m "Release $VER: 四方同步发布" --allow-empty 2>/dev/null || true
-git tag -f "$VER" 2>/dev/null || true
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  git add -A
+  git commit -m "Release $VER: 四方同步发布"
+fi
+git tag -f "$VER"
 if [ "$PUBLISH" -eq 1 ]; then
   if [ -f ~/.zk_github_token ]; then
     TOK=$(cat ~/.zk_github_token)
@@ -85,7 +87,7 @@ mkdir -p "$BUILD"
 git archive HEAD | tar -x -C "$BUILD"
 (cd "$BUILD/desktop" \
   && { [ -d node_modules ] || npm install --no-audit --no-fund --registry=https://registry.npmjs.org >/dev/null 2>&1; } \
-  && { [ -f node_modules/electron/dist/electron.exe ] || (cd node_modules/electron && node install.js >/dev/null 2>&1); } \
+  && { [ -d node_modules/electron/dist ] || (cd node_modules/electron && node install.js >/dev/null 2>&1); } \
   && node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.build.win.signAndEditExecutable=false;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');" \
   && rm -rf dist \
   && WINEDEBUG=-all npx electron-builder --win --x64 --publish never >/dev/null 2>&1)
