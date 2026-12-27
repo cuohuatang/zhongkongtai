@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import cloud_links, config_store, console_ext, dsh, plugins, power, updater
+from . import cloud_links, config_store, console_ext, dsh, model_hub, plugins, power, remote_native, updater
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -110,6 +110,8 @@ def check_auth(password: str | None):
 
 console_ext.setup(hub, check_auth, dispatch_if_dsh)
 cloud_links.setup(hub, check_auth)
+model_hub.setup(check_auth)
+remote_native.setup(check_auth)
 
 
 # ---------- 状态与实时推送 ----------
@@ -376,6 +378,8 @@ def deploy_plugin(payload: dict, password: str | None = None):
 # ---------- V0.0.9 / V0.1.0 扩展接口 ----------
 app.include_router(console_ext.router)
 app.include_router(cloud_links.router)
+app.include_router(model_hub.router)
+app.include_router(remote_native.router)
 
 # ---------- 静态页面 / PWA ----------
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

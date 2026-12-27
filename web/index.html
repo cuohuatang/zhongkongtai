@@ -98,11 +98,39 @@
             <div id="tokenList" class="cfg-list"></div>
           </section>
 
-          <!-- 5 CrossDesk 远控（原） -->
+          <!-- 5 CrossDesk MCP 原生远控 -->
           <section class="cfg-sec" data-pg="cross">
-            <h3>🖥️ CrossDesk 远控</h3>
-            <p class="cfg-tip">官方用「9 位 ID + 6 位密码」连接，不支持扫码配对。下面是每台机的连接信息，一键复制去手机 CrossDesk 里填。</p>
-            <div id="crossList" class="cfg-list"></div>
+            <h3>🖥️ CrossDesk MCP · 原生远控</h3>
+            <p class="cfg-tip">原生「9 位 ID + 6 位密码」连接方式，配合 CrossDesk MCP 执行层；不支持扫码配对。可与 RustDesk 互为主力 / 备选，全部保留。</p>
+            <div class="cfg-box native-role">
+              <div class="cfg-line"><label>当前角色</label>
+                <select id="cdRole" onchange="setNativeRole('crossdesk',this.value)"><option value="primary">主力远控</option><option value="fallback">备选远控</option></select>
+                <button class="mini" onclick="testNative('crossdesk')">🔌 测试连接</button>
+              </div>
+              <div class="cfg-line"><label>MCP 包路径</label><input type="text" id="cdMcpPath" placeholder="可选：crossdesk-mcp 本地路径"><button class="mini" onclick="saveNativeGlobal('crossdesk')">保存</button></div>
+              <div class="cfg-line"><label>原生 URI 模板</label><input type="text" id="cdUriTpl" placeholder="crossdesk://connect?id={id}&password={password}"></div>
+            </div>
+            <div class="list-bar"><span>设备原生凭据</span><button class="ico-add" title="新增设备" onclick="addNativeDevice('crossdesk')">＋</button></div>
+            <div id="crossNativeList" class="cfg-list"></div>
+          </section>
+
+          <!-- 5b RustDesk 原生远控（备选兜底） -->
+          <section class="cfg-sec" data-pg="rustdesk">
+            <h3>🛡 RustDesk · 原生远控（备选兜底）</h3>
+            <p class="cfg-tip">原生 ID + 密码连接，支持自建中继 hbbs / hbbr（服务器 + 公钥），CrossDesk 异常时人工兜底接管。</p>
+            <div class="cfg-box native-role">
+              <div class="cfg-line"><label>当前角色</label>
+                <select id="rdRole" onchange="setNativeRole('rustdesk',this.value)"><option value="primary">主力远控</option><option value="fallback">备选远控</option></select>
+                <button class="mini" onclick="testNative('rustdesk')">🔌 测试连接</button>
+              </div>
+              <div class="cfg-line"><label>中继服务器</label><input type="text" id="rdRelay" placeholder="自建 hbbs 地址，留空走官方中继">
+                <input type="number" id="rdRelayPort" placeholder="21115" style="max-width:96px"></div>
+              <div class="cfg-line"><label>公钥 Key</label><input type="text" id="rdPubKey" placeholder="自建中继公钥（可选）"></div>
+              <div class="cfg-line"><label>原生 URI 模板</label><input type="text" id="rdUriTpl" placeholder="rustdesk://connection/new/{id}">
+                <button class="mini" onclick="saveNativeGlobal('rustdesk')">保存</button></div>
+            </div>
+            <div class="list-bar"><span>设备原生凭据</span><button class="ico-add" title="新增设备" onclick="addNativeDevice('rustdesk')">＋</button></div>
+            <div id="rustNativeList" class="cfg-list"></div>
           </section>
 
           <!-- 6 实时桌面·真画面 Agent（增强） -->
@@ -117,10 +145,14 @@
           <!-- 7 DSH 智能体底座（原） -->
           <section class="cfg-sec" data-pg="dsh">
             <h3>🤖 DSH 智能体底座</h3>
-            <p class="cfg-tip">打开开关 + 填 API Key，对话与 via=DSH 任务才会真正执行。Key 只存 .env。</p>
+            <p class="cfg-tip">DSH 是智能体运行与调度底座（会话、任务路由、模型调用、工具执行），<b>模型在这里从下拉框选择</b>；打开开关 + 填 API Key，对话与 via=DSH 任务才会真正执行。主模型失败时自动切到备用模型。Key 只存 .env。</p>
             <div class="cfg-line"><label>启用</label><input type="checkbox" id="cfgDshOn"></div>
             <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
-            <div class="cfg-line"><label>模型</label><input type="text" id="cfgDshModel" placeholder="deepseek-v4-flash"></div>
+            <div class="cfg-line"><label>主模型</label>
+              <select id="cfgDshModel"></select>
+              <button class="ico-test" title="测试主模型连接" onclick="testActiveModel()">🔌</button>
+            </div>
+            <div class="cfg-line"><label>备用模型</label><select id="cfgDshFallback"></select></div>
             <div class="cfg-line"><label>权限模式</label><select id="cfgPerm"><option value="confirm">敏感操作先确认</option><option value="auto">自动执行</option><option value="plan">仅规划不执行</option></select></div>
             <div id="dshStatusBox" class="cfg-tip"></div>
           </section>
@@ -128,7 +160,8 @@
           <!-- 8 模型供应商（增强） -->
           <section class="cfg-sec" data-pg="models">
             <h3>⚡ 模型供应商与模型管理</h3>
-            <p class="cfg-tip">与 DSH-Go 一致的多供应商体系：填 API Key → 选默认模型 → 右栏输入框即时切换。密钥只写 .env，界面只回显「已配置」。</p>
+            <p class="cfg-tip">与 DSH-Go 一致的多供应商体系：填 API Key → 点 🔌 测试连接 → 选主模型与备用模型 → 右栏输入框即时切换。支持 ＋ 新增供应商 / 模型、－ 删除，密钥只写 .env。</p>
+            <div class="list-bar"><span>供应商 / 模型</span><button class="ico-add" title="新增供应商" onclick="addProvider()">＋ 新增供应商</button></div>
             <div id="providerList" class="cfg-list"></div>
           </section>
 

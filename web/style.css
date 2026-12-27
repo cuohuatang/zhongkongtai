@@ -642,3 +642,27 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
 @media(max-width:1100px){
   .c-side{display:none}.cloud-modes{grid-template-columns:1fr}
 }
+
+/* ---------- V0.1.1：模型供应商主备 + 两套原生远控设置 ---------- */
+.list-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 8px;
+  font-size:12px;font-weight:700;color:var(--fg2)}
+.row-icos{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
+.ico-add,.ico-test,.ico-del{border:1px solid var(--line);background:var(--card);color:var(--fg2);
+  border-radius:8px;height:28px;min-width:28px;padding:0 7px;cursor:pointer;font-size:13px;line-height:1;
+  display:inline-grid;place-items:center;transition:.15s;font-family:inherit}
+.ico-add:hover,.ico-test:hover{border-color:var(--blue);color:var(--blue);background:rgba(110,168,254,.12)}
+.ico-del:hover{border-color:var(--red);color:var(--red);background:rgba(255,138,148,.12)}
+.ico-del.sm{height:20px;min-width:20px;font-size:12px;border-radius:5px}
+.prov-card .plug-top{flex-wrap:wrap}
+.provider-models{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:6px}
+.model-chip{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);background:var(--card);
+  color:var(--fg2);border-radius:999px;padding:3px 9px;font-size:11.5px;cursor:pointer;transition:.15s}
+.model-chip:hover{border-color:var(--blue);color:var(--blue)}
+.model-chip.main{border-color:var(--blue);color:var(--blue);background:rgba(110,168,254,.14);font-weight:700}
+.model-chip.bak{border-color:var(--amber);color:var(--amber);background:rgba(246,199,107,.12)}
+.native-role{display:block;padding:10px 12px;margin-bottom:10px}
+.native-card{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.native-card .plug-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px}
+.native-fields{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.native-fields input{flex:1 1 130px;min-width:110px;max-width:260px}
+.native-status{margin-top:6px;font-size:11.5px;color:var(--teal)}

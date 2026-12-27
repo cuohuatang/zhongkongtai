@@ -122,8 +122,27 @@ class DSHRunner:
             if base_url:
                 kwargs["base_url"] = base_url  # 兼容 OpenAI 兼容端点
 
-            with DeepSeekHarness(**kwargs) as harness:
-                result = harness.run(prompt, session_id=f"zk-{task_id}")
+            primary = str(kwargs["model"] or "").strip()
+            fallback = os.environ.get("DSH_FALLBACK_MODEL", "").strip()
+            candidates = [primary] + ([fallback] if fallback and fallback != primary else [])
+            last_exc: Exception | None = None
+            result = None
+            for idx, model in enumerate(candidates):
+                kwargs["model"] = model
+                try:
+                    with DeepSeekHarness(**kwargs) as harness:
+                        result = harness.run(prompt, session_id=f"zk-{task_id}")
+                    if idx:
+                        log.info("DSH 任务 %s 已自动切换到备用模型：%s", task_id, model)
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if idx + 1 < len(candidates):
+                        log.warning("DSH 主模型 %s 失败，切换备用模型 %s：%s", model, candidates[idx + 1], exc)
+                    else:
+                        raise
+            if result is None and last_exc is not None:
+                raise last_exc
 
             final = (getattr(result, "final_response", "") or "").strip()
             reason = (getattr(result, "finish_reason", "") or "").strip()

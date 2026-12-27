@@ -382,22 +382,13 @@ function renderSettings() {
     </div>`;
   }).join('') || '<p class="cfg-tip">还没有设备。</p>';
 
-  // CrossDesk：9 位 ID + 6 位密码，一键复制（官方不支持扫码配对）
-  document.getElementById('crossList').innerHTML = c.devices.map(d => {
-    const info = `ID ${d.id} · ${d.os} · IP ${d.ip || '未配置'}${d.agent_port ? ':' + d.agent_port : ''}`;
-    return `<div class="cfg-item">
-      <span class="nm">${escapeHtml(d.name)}</span>
-      <span style="color:var(--fg3);flex:1;min-width:120px">${escapeHtml(info)}</span>
-      <button class="mini" data-copy="${escapeAttr(d.id)}" onclick="copyText(this.dataset.copy)">复制 ID</button>
-    </div>`;
-  }).join('') || '<p class="cfg-tip">还没有设备。</p>';
-
   const d = c.dsh || {};
   document.getElementById('cfgDshOn').checked = !!d.enabled;
   document.getElementById('cfgDshKey').value = '';
   document.getElementById('cfgDshKeyHint').textContent = d.api_key_configured ? '✓ 已配置（留空不改）' : '未配置';
-  document.getElementById('cfgDshModel').value = d.model || '';
   document.getElementById('cfgPassword').value = '';
+  loadModelHub(d.model);
+  loadRemoteNative();
   loadPlugins();
 }
 
@@ -905,10 +896,13 @@ function xPop(kind) {
   const ext = xExt || { providers: [], skills: [], config: {} };
   let items = [];
   if (kind === 'models') {
-    ext.providers.forEach(p => p.models.forEach(m => items.push(
-      {label: `⚡ ${m}`, sub: p.name, on: ext.config.current_model === m,
-       act: () => { ext.config.current_model = m; document.getElementById('xModelName').textContent = m;
-                    fetch(`/api/console/ext${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_model:m})}); xToast('已切换模型：' + m); }})));
+    (modelHub.all_models || []).forEach(m => {
+      const owner = (modelHub.providers || []).find(p => (p.models || []).includes(m));
+      const tag = m === modelHub.active_model ? '★ 主 ' : (m === modelHub.fallback_model ? '☆ 备 ' : '');
+      items.push({label: `⚡ ${tag}${m}`, sub: owner ? owner.name : '自定义',
+        on: m === (modelHub.active_model || ext.config.current_model),
+        act: () => xUseModel(m, 'active_model')});
+    });
   } else if (kind === 'skills') {
     (ext.skills || []).filter(s => s.enabled).forEach(s => items.push(
       {label: `✦ ${s.name}`, sub: s.key, act: () => xInsert(`技能：${s.name}（${s.key}）`)}));
@@ -999,18 +993,8 @@ function switchSetPage(pg) {
 function renderExtSections() {
   const ext = xExt;
   if (!ext) return;
-  // 模型供应商
-  const pm = document.getElementById('providerList');
-  if (pm) pm.innerHTML = ext.providers.map(p => `<div class="plug-card">
-    <div class="plug-top"><span class="pname">⚡ ${escapeHtml(p.name)}</span>
-      <span class="st ${p.api_key_configured ? 'st-yes' : 'st-no'}">${p.api_key_configured ? '✓ 密钥已配置' : '未配置'}</span>
-      <button class="mini" onclick="xUseModel('${escapeAttr(p.models[0])}')">设为默认</button></div>
-    <div class="plug-actions">
-      <input type="password" data-pkey="${escapeAttr(p.key)}" placeholder="${p.api_key_configured ? 'API Key 留空不改' : '粘贴 API Key'}" autocomplete="off">
-      <input type="text" data-purl="${escapeAttr(p.key)}" value="${escapeAttr(p.base_url || '')}" placeholder="Base URL">
-    </div>
-    <div class="pdesc">可用模型：${p.models.map(m => `<a href="#" onclick="xUseModel('${escapeAttr(m)}');return false">${escapeHtml(m)}</a>`).join(' · ')}</div>
-  </div>`).join('');
+  // 模型供应商（由 model_hub 动态驱动：测试连接 / + 新增 / - 删除）
+  renderProviderCards();
 
   // 插件市场（含原一键分发）
   const pl = document.getElementById('pluginList');
@@ -1063,12 +1047,20 @@ function renderExtSections() {
   xRenderRemote();
 }
 
-function xUseModel(m) {
-  document.getElementById('xModelName').textContent = m;
-  if (xExt && xExt.config) xExt.config.current_model = m;
-  const cm = document.getElementById('cfgDshModel'); if (cm) cm.value = m;
-  fetch(`/api/console/ext${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_model:m})});
-  xToast('默认模型已设为：' + m);
+function xUseModel(m, role) {
+  if (!m) return;
+  const useRole = role || 'active_model';
+  document.getElementById('xModelName').textContent = useRole === 'active_model' ? m : (modelHub.active_model || m);
+  if (xExt && xExt.config && useRole === 'active_model') xExt.config.current_model = m;
+  const cm = document.getElementById('cfgDshModel'); if (cm && useRole === 'active_model') cm.value = m;
+  const fm = document.getElementById('cfgDshFallback'); if (fm && useRole === 'fallback_model') fm.value = m;
+  fetch(`/api/models/active${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(useRole === 'fallback_model'
+      ? {active_model: modelHub.active_model || m, fallback_model: m}
+      : {active_model: m, fallback_model: modelHub.fallback_model || ''})})
+    .then(r => r.ok && r.json()).then(d => { if (d) { modelHub = {...modelHub, ...d}; renderModelSelects(); } });
+  fetch(`/api/console/ext${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_model: m})});
+  xToast((useRole === 'fallback_model' ? '备用模型' : '主模型') + '已设为：' + m);
 }
 
 function xTogglePlugin(key, btn) {
@@ -1143,6 +1135,7 @@ async function saveSettings() {
     if (r.status === 401) { msg.textContent = '口令错误'; return; }
     if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
     const r2 = await fetch(`/api/console/ext${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extPayload) });
+    await saveActiveModels(false);
     msg.textContent = r2.ok ? '✓ 已保存，设置立即生效' : '✓ 基础设置已保存';
     if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
     cfgCache = await (await fetch(`/api/config${P()}`)).json();
@@ -1156,7 +1149,7 @@ async function saveSettings() {
    =================================================================== */
 const SET_GROUPS = [
   { g: '常规与外观', items: [['appearance', '外观与主题'], ['qr', '手机遥控 · 扫码连接'], ['voice', '语音入口']] },
-  { g: '设备与远控', items: [['devices', '设备与开机卡 token'], ['cross', 'CrossDesk 远控'], ['remote', '实时桌面 · 真画面 Agent'], ['cloud', '云服务器连接']] },
+  { g: '设备与远控', items: [['devices', '设备与开机卡 token'], ['cross', 'CrossDesk MCP 原生远控'], ['rustdesk', 'RustDesk 原生远控'], ['remote', '实时桌面 · 真画面 Agent'], ['cloud', '云服务器连接']] },
   { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['perms', '权限与审批策略']] },
   { g: '扩展市场', items: [['market', '插件市场'], ['skills', 'Skill 市场']] },
   { g: '系统与安全', items: [['security', '访问口令与安全'], ['network', '网络与 Tailscale'], ['about', '在线更新 · 备份诊断']] },
@@ -1197,6 +1190,8 @@ function switchSetPage(pg) {
   }
   if (setPage === 'cloud') loadCloudLinks();
   if (setPage === 'about') renderDiag();
+  if (setPage === 'models' || setPage === 'dsh') loadModelHub();
+  if (setPage === 'cross' || setPage === 'rustdesk') loadRemoteNative();
 }
 
 /* ---------- 外观主题（浅色 / 深色 / 原生雾蓝） ---------- */
@@ -1446,9 +1441,279 @@ async function saveSettings() {
     if (r.status === 401) { msg.textContent = '口令错误'; return; }
     if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
     const r2 = await fetch(`/api/console/ext${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extPayload) });
+    await saveActiveModels(false);
     msg.textContent = r2.ok ? '✓ 已保存，设置立即生效' : '✓ 基础设置已保存';
     if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
     cfgCache = await (await fetch(`/api/config${P()}`)).json();
     renderSettings(); loadExt();
   } catch (e) { msg.textContent = '保存失败：' + e; }
+}
+
+/* ===================================================================
+   V0.1.1：模型供应商 / 主备模型 + 两套原生远控（CrossDesk MCP / RustDesk）
+   =================================================================== */
+let modelHub = { providers: [], all_models: [], active_model: '', fallback_model: '' };
+let remoteNative = { primary: 'crossdesk', fallback: 'rustdesk', crossdesk: {}, rustdesk: {} };
+
+async function loadModelHub(fallbackModel) {
+  try {
+    const r = await fetch(`/api/models/providers${P()}`);
+    if (!r.ok) return;
+    modelHub = await r.json();
+    if (fallbackModel && !modelHub.active_model) modelHub.active_model = fallbackModel;
+  } catch (e) { /* 离线静默 */ }
+  renderModelSelects();
+  renderProviderCards();
+}
+function renderModelSelects() {
+  const opts = (modelHub.all_models || []).map(m => `<option value="${escapeAttr(m)}">${escapeHtml(m)}</option>`).join('');
+  const am = document.getElementById('cfgDshModel');
+  const fm = document.getElementById('cfgDshFallback');
+  if (am) { am.innerHTML = '<option value="">— 选择主模型 —</option>' + opts; am.value = modelHub.active_model || ''; }
+  if (fm) { fm.innerHTML = '<option value="">— 不设备用 —</option>' + opts; fm.value = modelHub.fallback_model || ''; }
+  const nm = document.getElementById('xModelName');
+  if (nm && modelHub.active_model) nm.textContent = modelHub.active_model;
+}
+async function saveActiveModels(toast = true) {
+  const active = document.getElementById('cfgDshModel')?.value || modelHub.active_model || '';
+  const fallback = document.getElementById('cfgDshFallback')?.value ?? (modelHub.fallback_model || '');
+  try {
+    const r = await fetch(`/api/models/active${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active_model: active, fallback_model: fallback }) });
+    if (r.ok) {
+      modelHub = { ...modelHub, ...(await r.json()) };
+      renderModelSelects();
+      renderProviderCards();
+      if (toast) xToast(`主模型 ${active || '—'} · 备用 ${fallback || '无'}`);
+    }
+  } catch (e) { if (toast) xToast('保存主备模型失败：' + e); }
+}
+function renderProviderCards() {
+  const box = document.getElementById('providerList');
+  if (!box) return;
+  box.innerHTML = (modelHub.providers || []).map(p => {
+    const key = escapeAttr(p.key);
+    const isActive = p.models.includes(modelHub.active_model);
+    const isFallback = p.models.includes(modelHub.fallback_model);
+    return `<div class="plug-card prov-card">
+      <div class="plug-top"><span class="pname">⚡ ${escapeHtml(p.name)}</span>
+        <span class="st ${p.api_key_configured ? 'st-yes' : 'st-no'}">${p.api_key_configured ? '✓ 密钥已配置' : '未配置'}</span>
+        <span class="row-icos">
+          <button class="ico-test" title="测试连接" onclick="testModelProvider('${key}',this)">🔌</button>
+          <button class="ico-add" title="新增模型" onclick="addModel('${key}')">＋</button>
+          <button class="ico-del" title="删除供应商" onclick="delProvider('${key}')">－</button>
+        </span></div>
+      <div class="plug-actions">
+        <input type="password" data-pkey="${key}" placeholder="${p.api_key_configured ? 'API Key 留空不改' : '粘贴 API Key'}" autocomplete="off">
+        <input type="text" data-purl="${key}" value="${escapeAttr(p.base_url || '')}" placeholder="Base URL">
+        <button class="mini" onclick="saveProvider('${key}',this)">保存</button>
+      </div>
+      <div class="pdesc provider-models">
+        ${p.models.map(m => `<span class="model-chip ${m === modelHub.active_model ? 'main' : (m === modelHub.fallback_model ? 'bak' : '')}"
+          onclick="xUseModel('${escapeAttr(m)}','active_model')" title="点击设为主模型">${escapeHtml(m)}${m === modelHub.active_model ? ' ★主' : (m === modelHub.fallback_model ? ' ☆备' : '')}</span>`).join('')}
+        ${p.models.map(m => `<button class="ico-del sm" title="删除模型 ${escapeAttr(m)}" onclick="delModel('${key}','${escapeAttr(m)}')">×</button>`).join('')}
+      </div>
+      <div class="plug-actions" style="margin-top:6px">
+        <button class="mini" onclick="xUseModel('${escapeAttr(p.models[0] || '')}','active_model')">设为主模型</button>
+        ${p.models[1] ? `<button class="mini" onclick="xUseModel('${escapeAttr(p.models[1])}','fallback_model')">设为备用</button>` : ''}
+        <span class="cfg-hint">${isActive ? '当前主供应商' : (isFallback ? '当前备用供应商' : '')}</span>
+      </div>
+    </div>`;
+  }).join('') || '<p class="cfg-tip">暂无供应商，点右上角 ＋ 新增。</p>';
+}
+async function saveProvider(key, btn) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const payload = {
+    key, name: p.name, env: p.env, api_kind: p.api_kind, models: p.models,
+    api_key: document.querySelector(`[data-pkey="${CSS.escape ? CSS.escape(key) : key}"]`)?.value || '',
+    base_url: document.querySelector(`[data-purl="${CSS.escape ? CSS.escape(key) : key}"]`)?.value || '',
+  };
+  try {
+    const r = await fetch(`/api/models/providers${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (r.ok) { modelHub = { ...modelHub, ...(await r.json()) }; renderProviderCards(); xToast(`${p.name} 已保存`); }
+  } catch (e) { xToast('保存失败：' + e); }
+}
+async function testModelProvider(key, btn) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const payload = {
+    base_url: document.querySelector(`[data-purl="${CSS.escape ? CSS.escape(key) : key}"]`)?.value || '',
+    api_key: document.querySelector(`[data-pkey="${CSS.escape ? CSS.escape(key) : key}"]`)?.value || '',
+  };
+  if (btn) { btn.dataset.busy = '1'; btn.textContent = '⏳'; }
+  try {
+    const r = await fetch(`/api/models/providers/${encodeURIComponent(key)}/test${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const d = await r.json();
+    xToast(`${p.name || key}：${d.ok ? '✓' : '✗'} ${d.message}` + (d.latency_ms != null ? ` (${d.latency_ms}ms)` : ''));
+    if (d.ok) { modelHub = { ...modelHub, ...d }; renderProviderCards(); renderModelSelects(); }
+  } catch (e) { xToast('测试失败：' + e); }
+  finally { if (btn) { delete btn.dataset.busy; btn.textContent = '🔌'; } }
+}
+function testActiveModel() {
+  const active = document.getElementById('cfgDshModel')?.value || modelHub.active_model;
+  const owner = (modelHub.providers || []).find(p => (p.models || []).includes(active)) || modelHub.providers?.[0];
+  if (owner) testModelProvider(owner.key);
+  else xToast('暂无可测试的供应商');
+}
+async function addProvider() {
+  const name = prompt('新供应商名称（如：硅基流动 / 本地 vLLM）');
+  if (!name || !name.trim()) return;
+  const base_url = prompt('Base URL（OpenAI 兼容接口地址）', 'https://api.siliconflow.cn/v1') || '';
+  const models = prompt('模型列表（逗号分隔）', 'deepseek-ai/DeepSeek-V3') || '';
+  const key = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24) || ('p' + Date.now().toString().slice(-6));
+  try {
+    const r = await fetch(`/api/models/providers${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, name: name.trim(), base_url, models, api_kind: 'openai' }) });
+    if (r.ok) { modelHub = { ...modelHub, ...(await r.json()) }; renderProviderCards(); renderModelSelects(); xToast('已新增供应商：' + name.trim()); }
+  } catch (e) { xToast('新增失败：' + e); }
+}
+async function delProvider(key) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  if (!confirm('确定删除供应商「' + (p.name || key) + '」及其模型吗？')) return;
+  try {
+    const r = await fetch(`/api/models/providers/${encodeURIComponent(key)}${P()}`, { method: 'DELETE' });
+    if (r.ok) { modelHub = { ...modelHub, ...(await r.json()) }; renderProviderCards(); renderModelSelects(); xToast('已删除供应商'); }
+  } catch (e) { xToast('删除失败：' + e); }
+}
+async function addModel(key) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const m = prompt('为「' + (p.name || key) + '」新增模型 ID');
+  if (!m || !m.trim()) return;
+  await fetch(`/api/models/providers${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, models: [...(p.models || []), m.trim()] }) })
+    .then(r => r.json()).then(d => { modelHub = { ...modelHub, ...d }; renderProviderCards(); renderModelSelects(); xToast('已新增模型：' + m.trim()); });
+}
+async function delModel(key, m) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const models = (p.models || []).filter(x => x !== m);
+  await fetch(`/api/models/providers${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, models }) })
+    .then(r => r.json()).then(d => { modelHub = { ...modelHub, ...d }; renderProviderCards(); renderModelSelects(); xToast('已移除模型：' + m); });
+}
+
+/* ---------- 两套原生远控 ---------- */
+async function loadRemoteNative() {
+  try {
+    const r = await fetch(`/api/remote/native${P()}`);
+    if (!r.ok) return;
+    remoteNative = await r.json();
+  } catch (e) { return; }
+  for (const v of ['crossdesk', 'rustdesk']) {
+    const role = document.getElementById(v === 'crossdesk' ? 'cdRole' : 'rdRole');
+    if (role) role.value = remoteNative.primary === v ? 'primary' : 'fallback';
+    const cfg = remoteNative[v] || {};
+    const put = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null) el.value = val; };
+    if (v === 'crossdesk') { put('cdMcpPath', cfg.mcp_path || ''); put('cdUriTpl', cfg.uri_template || ''); }
+    else { put('rdRelay', cfg.relay_server || ''); put('rdRelayPort', cfg.relay_port || 21115); put('rdPubKey', cfg.public_key || ''); put('rdUriTpl', cfg.uri_template || ''); }
+    renderNativeList(v);
+  }
+}
+function renderNativeList(vendor) {
+  const box = document.getElementById(vendor === 'crossdesk' ? 'crossNativeList' : 'rustNativeList');
+  if (!box) return;
+  const cfg = remoteNative[vendor] || {};
+  const devices = cfg.devices || {};
+  const isCd = vendor === 'crossdesk';
+  box.innerHTML = Object.entries(devices).map(([did, dev]) => `<div class="native-card" data-v="${vendor}" data-did="${escapeAttr(did)}">
+    <div class="plug-top"><span class="pname">🖥 ${escapeHtml(state.devices.find(d => d.id === did)?.name || did)}</span>
+      <span class="mono">${escapeHtml(did)} · ${dev.default_role || ''}</span>
+      <span class="row-icos">
+        <button class="ico-test" title="测试原生连接" onclick="testNative('${vendor}','${escapeAttr(did)}')">🔌</button>
+        <button class="ico-add" title="拉起原生客户端" onclick="openNativeUri('${vendor}','${escapeAttr(did)}')">🚀</button>
+        <button class="ico-del" title="删除该设备原生配置" onclick="delNativeDevice('${vendor}','${escapeAttr(did)}')">－</button>
+      </span></div>
+    <div class="native-fields">
+      <input type="text" data-nf="id" value="${escapeAttr(dev.id || '')}" placeholder="${isCd ? '9 位 CrossDesk ID' : 'RustDesk ID'}">
+      <input type="${isCd ? 'text' : 'password'}" data-nf="password" value="" placeholder="${dev.password_configured ? '密码已配置（留空不改）' : '访问密码'}">
+      ${isCd
+        ? `<input type="text" data-nf="ip" value="${escapeAttr(dev.ip || '')}" placeholder="设备 IP（可选）">
+           <input type="number" data-nf="port" value="${escapeAttr(dev.port || 9100)}" placeholder="端口 9100">`
+        : `<input type="text" data-nf="relay_server" value="${escapeAttr(dev.relay_server || '')}" placeholder="专属中继（可选）">`}
+      <button class="mini" onclick="saveNativeDevice('${vendor}','${escapeAttr(did)}',this)">保存</button>
+      <button class="mini" onclick="copyText('${escapeAttr(dev.id || '')}')">复制 ID</button>
+    </div>
+    <div class="native-status cfg-hint"></div>
+  </div>`).join('') || `<p class="cfg-tip">还没有 ${isCd ? 'CrossDesk MCP' : 'RustDesk'} 设备凭据，点右上角 ＋ 新增。</p>`;
+}
+async function saveNativeGlobal(vendor) {
+  const payload = vendor === 'crossdesk'
+    ? { mcp_path: document.getElementById('cdMcpPath')?.value || '', uri_template: document.getElementById('cdUriTpl')?.value || '' }
+    : { relay_server: document.getElementById('rdRelay')?.value || '', relay_port: Number(document.getElementById('rdRelayPort')?.value || 21115),
+        public_key: document.getElementById('rdPubKey')?.value || '', uri_template: document.getElementById('rdUriTpl')?.value || '' };
+  try {
+    const r = await fetch(`/api/remote/native/${vendor}${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (r.ok) { remoteNative = await r.json(); xToast('原生远控全局设置已保存'); }
+  } catch (e) { xToast('保存失败：' + e); }
+}
+async function setNativeRole(vendor, role) {
+  const other = vendor === 'crossdesk' ? 'rustdesk' : 'crossdesk';
+  const payload = role === 'primary' ? { primary: vendor, fallback: other } : { primary: other, fallback: vendor };
+  try {
+    const r = await fetch(`/api/remote/native/roles${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (r.ok) { remoteNative = await r.json(); loadRemoteNative(); xToast((vendor === 'crossdesk' ? 'CrossDesk MCP' : 'RustDesk') + (role === 'primary' ? ' 已设为主力远控' : ' 已设为备选远控')); }
+  } catch (e) { xToast('角色切换失败：' + e); }
+}
+async function saveNativeDevice(vendor, did, btn) {
+  const card = btn?.closest('.native-card') || document.querySelector(`.native-card[data-v="${vendor}"][data-did="${CSS.escape ? CSS.escape(did) : did}"]`);
+  if (!card) return;
+  const dev = { device_id: did };
+  card.querySelectorAll('[data-nf]').forEach(el => { if (el.value.trim()) dev[el.dataset.nf] = el.value.trim(); });
+  try {
+    const r = await fetch(`/api/remote/native/${vendor}${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: dev }) });
+    if (r.ok) { remoteNative = await r.json(); loadRemoteNative(); xToast('已保存设备原生凭据'); }
+  } catch (e) { xToast('保存失败：' + e); }
+}
+async function addNativeDevice(vendor) {
+  const idle = state.devices.find(d => !(remoteNative[vendor]?.devices || {})[d.id]);
+  const did = prompt('输入设备 ID（对应中控台设备清单）', idle ? idle.id : 'pc1');
+  if (!did || !did.trim()) return;
+  try {
+    const r = await fetch(`/api/remote/native/${vendor}${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device: { device_id: did.trim(), id: '', password: '' } }) });
+    if (r.ok) { remoteNative = await r.json(); loadRemoteNative(); xToast('已新增设备条目'); }
+  } catch (e) { xToast('新增失败：' + e); }
+}
+async function delNativeDevice(vendor, did) {
+  if (!confirm('删除该设备的原生远控凭据？')) return;
+  try {
+    const r = await fetch(`/api/remote/native/${vendor}/${encodeURIComponent(did)}${P()}`, { method: 'DELETE' });
+    if (r.ok) { remoteNative = await r.json(); loadRemoteNative(); xToast('已删除设备凭据'); }
+  } catch (e) { xToast('删除失败：' + e); }
+}
+async function testNative(vendor, did) {
+  const card = did ? document.querySelector(`.native-card[data-v="${vendor}"][data-did="${CSS.escape ? CSS.escape(did) : did}"]`) : null;
+  const payload = {};
+  if (card) {
+    payload.device_id = did;
+    card.querySelectorAll('[data-nf]').forEach(el => { if (el.value.trim()) payload.device = { ...(payload.device || {}), [el.dataset.nf]: el.value.trim() }; });
+    if (payload.device) payload.device.device_id = did;
+  } else if (vendor === 'rustdesk') {
+    payload.relay_server = document.getElementById('rdRelay')?.value || '';
+    payload.relay_port = Number(document.getElementById('rdRelayPort')?.value || 21115);
+    payload.public_key = document.getElementById('rdPubKey')?.value || '';
+  } else {
+    payload.mcp_path = document.getElementById('cdMcpPath')?.value || '';
+  }
+  try {
+    const r = await fetch(`/api/remote/native/${vendor}/test${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const d = await r.json();
+    const txt = `${d.ok ? '✓ 连接正常' : '✗ 连接异常'}：${d.message}`;
+    if (card) { const st = card.querySelector('.native-status'); if (st) st.textContent = txt; }
+    xToast((vendor === 'crossdesk' ? 'CrossDesk MCP' : 'RustDesk') + ' ' + txt);
+  } catch (e) { xToast('测试失败：' + e); }
+}
+async function openNativeUri(vendor, did) {
+  const card = document.querySelector(`.native-card[data-v="${vendor}"][data-did="${CSS.escape ? CSS.escape(did) : did}"]`);
+  if (card) {
+    const dev = { device_id: did };
+    card.querySelectorAll('[data-nf]').forEach(el => { if (el.value.trim()) dev[el.dataset.nf] = el.value.trim(); });
+    await fetch(`/api/remote/native/${vendor}${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: dev }) });
+  }
+  try {
+    const r = await fetch(`/api/remote/native/${vendor}/uri/${encodeURIComponent(did)}${P()}`);
+    const d = await r.json();
+    if (!d.ok) { xToast(d.detail || '未配置原生凭据'); return; }
+    copyText(d.uri);
+    xToast('已复制原生连接地址，正在拉起客户端…');
+    window.open(d.uri, '_blank');
+  } catch (e) { xToast('拉起失败：' + e); }
 }
