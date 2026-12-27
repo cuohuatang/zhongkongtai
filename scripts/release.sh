@@ -101,7 +101,9 @@ SETUP=$(ls "$BUILD"/dist/*.exe 2>/dev/null | head -1)
 echo "== [5/7] 构建 DSH-Go Flutter arm64 APK =="
 APK=""
 if [ -d third_party/dsh-Go/app ]; then
-  (cd third_party/dsh-Go/app && flutter build apk --release --target-platform android-arm64 >/tmp/zk-flutter-build.log 2>&1) || {
+  FLUTTER_BIN=/opt/flutter-3.47/bin/flutter
+  [ -x "$FLUTTER_BIN" ] || FLUTTER_BIN=flutter
+  (cd third_party/dsh-Go/app && "$FLUTTER_BIN" build apk --release --target-platform android-arm64 >/tmp/zk-flutter-build.log 2>&1) || {
     tail -30 /tmp/zk-flutter-build.log; echo "Flutter APK 构建失败" >&2; exit 1; }
   APK="third_party/dsh-Go/app/build/app/outputs/flutter-apk/app-arm64-release.apk"
 fi
