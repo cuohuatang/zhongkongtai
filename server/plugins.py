@@ -8,7 +8,11 @@
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
+
+from .config import ROOT
 
 # 内置推荐清单：安装命令用占位符，用户按实际包路径替换
 BUILTIN: list[dict[str, Any]] = [
@@ -86,9 +90,35 @@ BUILTIN: list[dict[str, Any]] = [
 ]
 
 
+def _engine_plugins() -> list[dict[str, Any]]:
+    """V0.1.2：方案 A 两款电脑操作引擎，版本锁单一事实来源 config/engine_versions.json。"""
+    try:
+        vers = json.loads((ROOT / "config" / "engine_versions.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    offline = str(ROOT / "data" / "engine_packages")
+    out: list[dict[str, Any]] = []
+    for key, spec in vers.get("engines", {}).items():
+        install_os = {
+            k: str(v).replace("{package_dir}", offline)
+            for k, v in (spec.get("install") or {}).items()
+        }
+        out.append({
+            "key": key,
+            "name": f"{spec.get('name', key)}（免费开源·版本锁定）",
+            "kind": "mcp",
+            "desc": f"{spec.get('license', '')} 本地运行，无账号无云按台费；锁定 {spec.get('pinned_version', '')}；"
+                    + ("禁用 Cua Cloud / 云中继 / AGPL perception 扩展" if key == "cua_driver" else "Playwright 无障碍快照驱动"),
+            "install_os": install_os,
+            "install": install_os.get("linux", ""),
+            "hint": "离线包优先；50 台批量下发由中控台统一调度，唯一持续费用为模型 API Key",
+        })
+    return out
+
+
 def catalog(extra: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """返回插件清单（内置 + 用户自定义）。"""
-    out = list(BUILTIN)
+    """返回插件清单（内置 + 引擎 + 用户自定义）。"""
+    out = list(BUILTIN) + _engine_plugins()
     if isinstance(extra, list):
         out.extend(p for p in extra if isinstance(p, dict) and p.get("key"))
     return out

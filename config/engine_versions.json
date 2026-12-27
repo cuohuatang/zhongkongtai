@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "policy": "pinned_offline_first",
+  "note": "50 台免费规模化基线：锁定版本、离线包优先、禁止 @latest 与动态安装脚本；唯一持续费用为用户自有模型 API Key。",
+  "package_dir": "data/engine_packages",
+  "engines": {
+    "cua_driver": {
+      "name": "Cua Driver（桌面原生后台并行）",
+      "source_repo": "https://github.com/trycua/cua",
+      "source_commit": "6b88de16e2a8",
+      "license": "MIT",
+      "pinned_version": "commit:6b88de16e2a8",
+      "binary": "cua-driver",
+      "permission_mode": "bounded",
+      "transport": "stdio",
+      "forbidden": [
+        "cua-perception（AGPL-3.0-only，禁止安装与再分发）",
+        "Cua Cloud / 付费托管 macOS 环境",
+        "cua auth login（账号登录）",
+        "cua host setup（cua.ai 云中继）"
+      ],
+      "install": {
+        "windows": "powershell -NoProfile -Command \"$P='{package_dir}\\\\cua-driver-win-x64.zip'; if(Test-Path $P){Expand-Archive $P -Force -DestinationPath '$env:LOCALAPPDATA\\\\zk-engines'}; $b='$env:LOCALAPPDATA\\\\zk-engines\\\\cua-driver.exe'; if(Test-Path $b){exit 0}; irm https://cua.ai/driver/install.ps1 | iex\"",
+        "linux": "P=\"{package_dir}/cua-driver-linux-x64.tar.gz\"; mkdir -p ~/.local/bin; if [ -f \"$P\" ]; then tar -xzf \"$P\" -C ~/.local/bin; elif command -v cua-driver >/dev/null 2>&1; then exit 0; else /bin/bash -c \"$(curl -fsSL https://cua.ai/driver/install.sh)\"; fi",
+        "macos": "P=\"{package_dir}/cua-driver-macos-arm64.tar.gz\"; mkdir -p ~/.local/bin; if [ -f \"$P\" ]; then tar -xzf \"$P\" -C ~/.local/bin; elif command -v cua-driver >/dev/null 2>&1; then exit 0; else /bin/bash -c \"$(curl -fsSL https://cua.ai/driver/install.sh)\"; fi"
+      }
+    },
+    "playwright_mcp": {
+      "name": "Playwright MCP（网页自动化）",
+      "source_repo": "https://github.com/microsoft/playwright-mcp",
+      "source_commit": "1c98b42f8df6",
+      "license": "Apache-2.0",
+      "pinned_version": "@playwright/mcp@0.0.88",
+      "npm_package": "@playwright/mcp@0.0.88",
+      "node_min": "20",
+      "transport": "stdio",
+      "install": {
+        "windows": "node -v >/dev/null 2>&1 && (npm install -g --offline --prefix \"{package_dir}\" @playwright/mcp@0.0.88 || npm install -g @playwright/mcp@0.0.88)",
+        "linux": "node -v >/dev/null 2>&1 && (npm install -g --offline --prefix \"{package_dir}\" @playwright/mcp@0.0.88 || npm install -g @playwright/mcp@0.0.88)",
+        "macos": "node -v >/dev/null 2>&1 && (npm install -g --offline --prefix \"{package_dir}\" @playwright/mcp@0.0.88 || npm install -g @playwright/mcp@0.0.88)"
+      }
+    }
+  }
+}

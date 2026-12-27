@@ -156,6 +156,7 @@ class Hub:
             command=data.command,
             via=data.via,
             require_approval=data.require_approval,
+            engine=data.engine,
         )
         self.tasks[task.id] = task
         self.broadcast_sync({"type": "task", "task": task.to_ws()})
@@ -175,7 +176,7 @@ class Hub:
         for t in self.tasks.values():
             if t.device_id == device_id and t.state == TaskState.APPROVED:
                 out.append({
-                    "id": t.id, "title": t.title, "command": t.command, "via": t.via,
+                    "id": t.id, "title": t.title, "command": t.command, "via": t.via, "engine": t.engine,
                 })
                 t.state = TaskState.RUNNING
                 if device_id in self.devices:

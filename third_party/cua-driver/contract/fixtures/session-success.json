@@ -1,0 +1,15 @@
+{
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "Session 'demo' is active."
+      }
+    ],
+    "structuredContent": {
+      "session": "demo",
+      "active": true,
+      "revived": false
+    }
+  }
+}

@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import cloud_links, config_store, console_ext, dsh, model_hub, plugins, power, remote_native, updater
+from . import cloud_links, computer_use, config_store, console_ext, dsh, fleet_state, model_hub, plugins, power, remote_native, updater
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -98,7 +98,7 @@ async def lifespan(app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="智能体中控台", version="0.1.1", lifespan=lifespan)
+app = FastAPI(title="智能体中控台", version="0.1.2", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
@@ -146,6 +146,10 @@ def get_state(password: str | None = None):
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
     await websocket.accept()
+    # 50 台基线：按需推屏——只对正在被观看的设备高频上报真画面
+    watch = (websocket.query_params.get("watch") or "").strip()
+    if watch:
+        fleet_state.fleet.add_viewer(watch)
     q = hub.subscribe()
     try:
         await websocket.send_json(hub.snapshot())
@@ -156,6 +160,8 @@ async def ws_endpoint(websocket: WebSocket):
         pass
     finally:
         hub.unsubscribe(q)
+        if watch:
+            fleet_state.fleet.remove_viewer(watch)
 
 
 # ---------- 设备 ----------
@@ -395,6 +401,104 @@ def deploy_plugin(payload: dict, password: str | None = None):
         made.append(task.id)
 
     return {"ok": True, "commands": commands, "task_ids": made, "count": len(made)}
+
+
+# ---------- V0.1.2 电脑操作引擎（方案 A + 50 台免费规模化基线）----------
+@app.get("/api/computer-use/status")
+def computer_use_status(password: str | None = None):
+    check_auth(password)
+    return computer_use.status()
+
+
+@app.get("/api/computer-use/config")
+def computer_use_config(password: str | None = None):
+    check_auth(password)
+    return {"config": fleet_state.get_config(), "versions": fleet_state.load_versions()}
+
+
+@app.post("/api/computer-use/config")
+def computer_use_config_save(payload: dict, password: str | None = None):
+    check_auth(password)
+    return {"ok": True, "config": fleet_state.save_config(payload or {})}
+
+
+@app.post("/api/computer-use/test")
+def computer_use_test(payload: dict | None = None, password: str | None = None):
+    """真实自检：启动引擎 stdio MCP 并读取工具清单，不执行任何点击操作。"""
+    check_auth(password)
+    engine = str((payload or {}).get("engine") or "cua_driver")
+    info = computer_use.probe_engine(engine)
+    cmd = computer_use.launch_command(engine)
+    if cmd:
+        try:
+            with computer_use.McpStdioClient(cmd, timeout=8) as client:
+                info["tool_count"] = len(client.tools)
+                info["tools"] = [t.get("name") for t in client.tools[:20]]
+                info["ready"] = True
+        except Exception as exc:
+            info["ready"] = False
+            info["detail"] = f"启动自检失败：{type(exc).__name__}: {exc}"
+    return info
+
+
+@app.post("/api/agent/engines")
+def agent_report_engines(payload: dict):
+    """设备端 Agent 上报已安装引擎，中控台形成 50 台能力矩阵。"""
+    device_id = str(payload.get("device_id") or "")
+    if not device_id or device_id not in hub.devices:
+        raise HTTPException(404, "未注册的设备")
+    engines = payload.get("engines")
+    if not isinstance(engines, list):
+        engines = []
+    fleet_state.fleet.report_engines(device_id, [str(e) for e in engines], str(payload.get("version") or ""))
+    return {"ok": True}
+
+
+@app.get("/api/computer-use/policy/{device_id}")
+def computer_use_policy(device_id: str):
+    """Agent 轮询：按观看者数量动态调节真画面帧率与心跳频率。"""
+    return fleet_state.fleet.screen_policy(device_id)
+
+
+@app.get("/api/computer-use/traces")
+def computer_use_traces(device_id: str = "", limit: int = 50, password: str | None = None):
+    check_auth(password)
+    return {"traces": fleet_state.fleet.traces(device_id, limit)}
+
+
+@app.post("/api/computer-use/install/{engine}")
+def computer_use_install(engine: str, payload: dict | None = None, password: str | None = None):
+    """按设备系统下发锁定版本的引擎安装命令（离线包优先，复用 Agent 任务通道）。"""
+    check_auth(password)
+    if engine not in computer_use.ENGINE_KEYS:
+        raise HTTPException(404, "未知引擎")
+    spec = computer_use.specs().get(engine, {})
+    install_map = spec.get("install") or {}
+    body = payload or {}
+    device_ids = body.get("devices")
+    if not isinstance(device_ids, list) or not device_ids:
+        device_ids = list(hub.devices.keys())
+    made = []
+    commands: dict[str, str] = {}
+    offline_dir = str(ROOT / "data" / "engine_packages")
+    for dev_id in device_ids:
+        rt = hub.devices.get(dev_id)
+        if not rt:
+            continue
+        os_name = str(rt.cfg.os or "").lower()
+        key = "windows" if "win" in os_name else ("macos" if "mac" in os_name or "darwin" in os_name else "linux")
+        cmd = str(install_map.get(key) or "").replace("{package_dir}", offline_dir)
+        if not cmd:
+            continue
+        commands[dev_id] = cmd
+        t = hub.create_task(TaskCreate(
+            device_id=dev_id, title=f"安装引擎：{spec.get('name', engine)}",
+            command=cmd, via="agent", require_approval=False, engine=engine,
+        ))
+        hub.approve_task(t.id)
+        made.append(t.id)
+    return {"ok": True, "engine": engine, "pinned_version": fleet_state.fleet.pins().get(engine),
+            "commands": commands, "task_ids": made, "count": len(made)}
 
 
 # ---------- V0.0.9 / V0.1.0 扩展接口 ----------

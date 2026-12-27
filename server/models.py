@@ -90,8 +90,9 @@ class TaskCreate(BaseModel):
     device_id: str
     title: str
     command: str = ""          # 交给 Agent 执行的命令/脚本；为空则由 DSH/CrossDesk MCP 接管
-    via: str = "agent"         # agent | dsh   —— dsh 表示交给 DSH 智能体底座
+    via: str = "agent"         # agent | dsh | computer_use —— computer_use 由设备端本地 GUI 引擎执行
     require_approval: bool = True
+    engine: str = "auto"       # auto | cua_driver | playwright_mcp（via=computer_use 时生效）
 
 
 class TaskState(str, Enum):
@@ -110,6 +111,7 @@ class Task(BaseModel):
     command: str = ""
     via: str = "agent"
     require_approval: bool = True
+    engine: str = "auto"
     state: TaskState = TaskState.PENDING
     created_at: datetime = Field(default_factory=datetime.now)
     finished_at: Optional[datetime] = None
@@ -121,6 +123,7 @@ class Task(BaseModel):
             "device_id": self.device_id,
             "title": self.title,
             "via": self.via,
+            "engine": self.engine,
             "state": self.state.value,
             "require_approval": self.require_approval,
             "created_at": self.created_at.isoformat(),

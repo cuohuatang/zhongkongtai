@@ -81,7 +81,7 @@ function connect() {
   ws = new WebSocket(`${proto}://${host}/ws${pw ? '?password=' + encodeURIComponent(pw) : ''}`);
   const conn = document.getElementById('conn');
   const connText = document.getElementById('connText');
-  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); };
+  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); syncWatch(); };
   ws.onclose = () => { conn.classList.remove('on'); connText.textContent = '已断开·重连中'; setTimeout(connect, 3000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
@@ -116,6 +116,24 @@ function connect() {
   };
 }
 
+/* 50 台基线：单独维持一条轻量 watch 连接，让服务端知道正在观看哪台设备，
+   从而实现按需推屏（无人观看时 Agent 自动降到保底帧率）。 */
+let watchWs = null, watchedDevice = '';
+function syncWatch() {
+  const d = xSelectedId || '';
+  if (!d || d === watchedDevice) return;
+  watchedDevice = d;
+  if (watchWs) { try { watchWs.close(); } catch (_) {} watchWs = null; }
+  const base = apiBase();
+  const u = base ? new URL(base) : null;
+  const proto = (u ? u.protocol : location.protocol) === 'https:' ? 'wss' : 'ws';
+  const host = u ? u.host : location.host;
+  const pw = currentPassword();
+  watchWs = new WebSocket(`${proto}://${host}/ws?watch=${encodeURIComponent(d)}${pw ? '&password=' + encodeURIComponent(pw) : ''}`);
+  watchWs.onclose = () => { if (watchWs) { const same = watchedDevice; watchWs = null; watchedDevice = ''; setTimeout(() => { if (xSelectedId === same) syncWatch(); }, 3000); } };
+  watchWs.onerror = () => {};
+}
+
 const P = () => { const pw = currentPassword(); return pw ? `?password=${encodeURIComponent(pw)}` : ''; };
 
 async function power(id, action) {
@@ -142,6 +160,7 @@ async function submitTask() {
     title: document.getElementById('taskTitle').value || '未命名任务',
     command: document.getElementById('taskCmd').value,
     via: document.getElementById('taskVia').value,
+    engine: document.getElementById('taskEngine') ? document.getElementById('taskEngine').value : 'auto',
     require_approval: document.getElementById('taskApproval').checked,
   };
   if (!body.device_id) { alert('请先选择设备'); return; }
@@ -258,6 +277,7 @@ function renderWall() {
       <div class="wcard-body">
         <div class="wcard-head"><h3>${escapeHtml(d.name)}</h3><span class="badge ${bcls}">${btxt}</span></div>
         <div class="wmeta"><b>${d.id}</b> · ${d.os} · ${d.role}${d.task ? ' · 任务 '+escapeHtml(d.task) : ''}</div>
+        ${engineTags(d.id)}
         ${hwMeterHtml(d)}
         <div class="wactions">
           <button class="on" onclick="event.stopPropagation();power('${d.id}','on')">开机</button>
@@ -284,6 +304,7 @@ function renderDeck() {
         <b>心跳</b> ${hb}${d.task ? '　<b>任务</b> '+escapeHtml(d.task) : ''}
       </div>
       <div class="meta" style="font-size:11px;opacity:.85">${escapeHtml(hwInfo(d).cpu)} ${hwInfo(d).cores ? '· ' + escapeHtml(hwInfo(d).cores) : ''}${hwInfo(d).memGb ? ' · ' + escapeHtml(hwInfo(d).memGb) : ''}${hwInfo(d).gpu ? ' · ' + escapeHtml(hwInfo(d).gpu) : ''}</div>
+      ${engineTags(d.id)}
       <div class="meta">CPU ${d.cpu == null ? '—' : Number(d.cpu).toFixed(0) + '%'}</div><div class="bar"><i style="width:${d.cpu ?? 0}%;background:${meterColor(d.cpu)}"></i></div>
       <div class="meta">内存 ${escapeHtml(memText(d))}</div><div class="bar"><i style="width:${d.mem ?? 0}%;background:${meterColor(d.mem)}"></i></div>
       ${d.disk_percent != null ? `<div class="meta">磁盘 ${Number(d.disk_percent).toFixed(0)}%</div><div class="bar"><i style="width:${d.disk_percent}%;background:${meterColor(d.disk_percent)}"></i></div>` : ''}
@@ -765,6 +786,7 @@ function xRenderDeployStrip(d) {
 
 function xRenderRemote() {
   if (!xSelectedId && state.devices.length) { xSelectedId = state.devices[0].id; renderWall(); }
+  syncWatch();
   const d = state.devices.find(x => x.id === xSelectedId);
   const mode = xScreenMode(d);
   const key = (d ? d.id : '') + '|' + mode;
@@ -1152,6 +1174,7 @@ async function saveSettings() {
     if (r.status === 401) { msg.textContent = '口令错误'; return; }
     if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
     const r2 = await fetch(`/api/console/ext${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extPayload) });
+    await saveComputerUseConfig();
     await saveActiveModels(false);
     msg.textContent = r2.ok ? '✓ 已保存，设置立即生效' : '✓ 基础设置已保存';
     if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
@@ -1167,7 +1190,7 @@ async function saveSettings() {
 const SET_GROUPS = [
   { g: '常规与外观', items: [['appearance', '外观与主题'], ['qr', '手机遥控 · 扫码连接'], ['voice', '语音入口']] },
   { g: '设备与远控', items: [['devices', '设备与开机卡 token'], ['cross', 'CrossDesk MCP 原生远控'], ['rustdesk', 'RustDesk 原生远控'], ['remote', '实时桌面 · 真画面 Agent'], ['cloud', '云服务器连接']] },
-  { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['perms', '权限与审批策略']] },
+  { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['engines', '电脑操作引擎（Cua + Playwright）'], ['perms', '权限与审批策略']] },
   { g: '扩展市场', items: [['market', '插件市场'], ['skills', 'Skill 市场']] },
   { g: '系统与安全', items: [['security', '访问口令与安全'], ['network', '网络与 Tailscale'], ['about', '在线更新 · 备份诊断']] },
 ];
@@ -1209,6 +1232,95 @@ function switchSetPage(pg) {
   if (setPage === 'about') renderDiag();
   if (setPage === 'models' || setPage === 'dsh') loadModelHub();
   if (setPage === 'cross' || setPage === 'rustdesk') loadRemoteNative();
+  if (setPage === 'engines') loadComputerUse();
+}
+
+/* ---------- V0.1.2 方案 A 电脑操作引擎（Cua Driver + Playwright MCP）---------- */
+let cuStatus = null;
+function engineTags(id) {
+  const info = cuStatus && cuStatus.device_engines && cuStatus.device_engines[id];
+  const list = (info && info.engines) || [];
+  if (!list.length) return '';
+  return `<div class="eng-tags">${list.map(e =>
+    `<span class="etag">${e === 'cua_driver' ? '⚙ Cua' : '🌐 Playwright'}</span>`).join('')}</div>`;
+}
+
+async function loadComputerUse() {
+  const box = document.getElementById('cuEngines');
+  try {
+    const r = await fetch(`/api/computer-use/status${P()}`);
+    if (!r.ok) { if (box) box.textContent = '引擎状态加载失败'; return; }
+    cuStatus = await r.json();
+    const cfg = cuStatus.config || {};
+    if (box) {
+      box.innerHTML = (cuStatus.engines || []).map(e => `
+        <div class="fact-row">
+          <b>${escapeHtml(e.name)}</b>
+          <span>${escapeHtml(e.license)} · 锁定 ${escapeHtml(e.pinned_version)}</span>
+          <em class="${e.ready ? 'ok' : 'no'}">${e.ready ? '本机已就绪' : '未安装'}</em>
+        </div>`).join('') +
+        `<div class="fact-row"><b>50 台基线</b><span>并发上限 ${cfg.max_concurrent} · 按需推屏${cfg.screen_on_demand ? '开' : '关'} · 轨迹 ${(cuStatus.fleet || {}).traces || 0} 条</span><em class="ok">免费开源</em></div>`;
+    }
+    const auto = document.getElementById('cuAuto');
+    const def = document.getElementById('cuDefault');
+    const max = document.getElementById('cuMax');
+    const od = document.getElementById('cuOnDemand');
+    if (auto) auto.checked = !!cfg.auto_route;
+    if (def) def.value = cfg.default_engine || 'cua_driver';
+    if (max) max.value = cfg.max_concurrent || 8;
+    if (od) od.checked = !!cfg.screen_on_demand;
+    const tr = await fetch(`/api/computer-use/traces${P() ? P() + '&' : '?'}limit=12`);
+    if (tr.ok) {
+      const data = await tr.json();
+      const el = document.getElementById('cuTraces');
+      if (el) el.innerHTML = (data.traces || []).length ? data.traces.map(t =>
+        `<div class="cfg-item"><span class="nm">${escapeHtml(t.device_id)} · ${escapeHtml(t.engine)}</span>
+         <span class="st ${t.ok ? 'st-yes' : 'st-no'}">${t.ok ? '成功' : '失败'}</span>
+         <div class="pdesc">${escapeHtml(String(t.result || '').slice(0, 160))}</div></div>`).join('')
+        : '<p class="cfg-tip">暂无执行轨迹；下发「AI 操控应用」任务后将在此留痕。</p>';
+    }
+    renderWall(); renderDeck();
+  } catch (e) { if (box) box.textContent = '引擎状态加载失败：' + escapeHtml(e); }
+}
+
+async function saveComputerUseConfig() {
+  const body = {
+    auto_route: !!(document.getElementById('cuAuto')?.checked),
+    default_engine: document.getElementById('cuDefault')?.value || 'cua_driver',
+    max_concurrent: Number(document.getElementById('cuMax')?.value || 8),
+    screen_on_demand: !!(document.getElementById('cuOnDemand')?.checked),
+  };
+  await fetch(`/api/computer-use/config${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+}
+
+async function testComputerUse() {
+  const out = document.getElementById('cuTestOut');
+  const sel = document.getElementById('cuDefault');
+  if (out) out.textContent = '正在启动引擎 MCP 自检（不执行任何点击）…';
+  try {
+    const r = await fetch(`/api/computer-use/test${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine: sel ? sel.value : 'cua_driver' }),
+    });
+    const d = await r.json();
+    if (out) out.textContent = d.ready
+      ? `✓ ${d.name} 自检通过：${d.tool_count || 0} 个原生工具（${d.detail}）`
+      : `⚠ ${d.name}：${d.detail}`;
+  } catch (e) { if (out) out.textContent = '自检失败：' + escapeHtml(e); }
+}
+
+async function installComputerUse(engine) {
+  const out = document.getElementById('cuTestOut');
+  if (out) out.textContent = '正在按系统向所有在线设备下发锁定版本安装命令…';
+  try {
+    const r = await fetch(`/api/computer-use/install/${encodeURIComponent(engine)}${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const d = await r.json();
+    if (out) out.textContent = `✓ 已向 ${d.count || 0} 台设备下发安装任务（版本锁 ${d.pinned_version || ''}，离线包优先）`;
+  } catch (e) { if (out) out.textContent = '下发失败：' + escapeHtml(e); }
 }
 
 /* ---------- 外观主题（浅色 / 深色 / 原生雾蓝） ---------- */
@@ -1549,6 +1661,7 @@ async function saveSettings() {
     if (r.status === 401) { msg.textContent = '口令错误'; return; }
     if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
     const r2 = await fetch(`/api/console/ext${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extPayload) });
+    await saveComputerUseConfig();
     await saveActiveModels(false);
     msg.textContent = r2.ok ? '✓ 已保存，设置立即生效' : '✓ 基础设置已保存';
     if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }

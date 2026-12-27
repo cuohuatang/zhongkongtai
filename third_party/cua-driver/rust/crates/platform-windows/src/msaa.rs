@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Cua AI, Inc.
+
+//! MSAA (Microsoft Active Accessibility) tree walker.
+//!
+//! Fallback for SAL/VCL window classes (LibreOffice, OpenOffice) where the
+//! UIA walker hangs on `BuildUpdatedCache(Subtree)`. MSAA via oleacc.dll's
+//! `AccessibleObjectFromWindow` + recursive `accChild` walks these windows
+//! cleanly because it doesn't go through the bulk-cache RPC that SAL's UIA
+//! provider deadlocks on under the daemon's MTA pool.
+//!
+//! Bonus payoff: MSAA preserves the `ROLE_SYSTEM_BUTTONDROPDOWN` role (0x38)
+//! that Windows' built-in MSAA→UIA proxy collapses to a featureless
+//! `SplitButton` (no `ExpandCollapse` pattern, no separable dropdown child).
+//! For BUTTONDROPDOWN, this walker emits `actions=["invoke","expand"]` —
+//! the `click` tool routes `action:"expand"` to a right-edge SendInput
+//! click that opens the dropdown half (e.g. LO Writer "Font Color" → color
+//! picker) instead of just re-firing the press half.
+//!
+//! Discovery context: `flash-repro/ia2_pixel_click.ps1` proved the path —
+//! `accLocation("Font Color")` → click `(rect.right - 4, center_y)` →
+//! `SALTMPSUBFRAME 'Font Color'` popup appears.
+
+use std::ptr::null_mut;
+
+use windows::core::Interface;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Variant::{VARIANT, VT_I4};
+use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
+
+use crate::uia::{UiaNode, UiaTreeResult};
+use cua_driver_core::accessibility::walk::{child_depths, Walk};
+use cua_driver_core::walk_budget::WalkBudget;
+
+const OBJID_CLIENT: u32 = 0xFFFFFFFC;
+
+// MSAA role codes (subset; full list in oleacc.h).
+const ROLE_SYSTEM_TITLEBAR: i32 = 0x01;
+const ROLE_SYSTEM_MENUBAR: i32 = 0x02;
+const ROLE_SYSTEM_SCROLLBAR: i32 = 0x03;
+const ROLE_SYSTEM_WINDOW: i32 = 0x09;
+const ROLE_SYSTEM_CLIENT: i32 = 0x0A;
+const ROLE_SYSTEM_MENUPOPUP: i32 = 0x0B;
+const ROLE_SYSTEM_MENUITEM: i32 = 0x0C;
+const ROLE_SYSTEM_TOOLTIP: i32 = 0x0D;
+const ROLE_SYSTEM_DIALOG: i32 = 0x12;
+const ROLE_SYSTEM_GROUPING: i32 = 0x14;
+const ROLE_SYSTEM_TOOLBAR: i32 = 0x16;
+const ROLE_SYSTEM_STATUSBAR: i32 = 0x17;
+const ROLE_SYSTEM_LINK: i32 = 0x1E;
+const ROLE_SYSTEM_LIST: i32 = 0x21;
+const ROLE_SYSTEM_LISTITEM: i32 = 0x22;
+const ROLE_SYSTEM_PAGETAB: i32 = 0x25;
+const ROLE_SYSTEM_GRAPHIC: i32 = 0x28;
+const ROLE_SYSTEM_STATICTEXT: i32 = 0x29;
+const ROLE_SYSTEM_TEXT: i32 = 0x2A;
+const ROLE_SYSTEM_PUSHBUTTON: i32 = 0x2B;
+const ROLE_SYSTEM_CHECKBUTTON: i32 = 0x2C;
+const ROLE_SYSTEM_RADIOBUTTON: i32 = 0x2D;
+const ROLE_SYSTEM_COMBOBOX: i32 = 0x2E;
+const ROLE_SYSTEM_PROGRESSBAR: i32 = 0x30;
+const ROLE_SYSTEM_SLIDER: i32 = 0x33;
+const ROLE_SYSTEM_BUTTONDROPDOWN: i32 = 0x38;
+const ROLE_SYSTEM_BUTTONMENU: i32 = 0x39;
+const ROLE_SYSTEM_BUTTONDROPDOWNGRID: i32 = 0x3A;
+const ROLE_SYSTEM_PAGETABLIST: i32 = 0x3C;
+const ROLE_SYSTEM_SPLITBUTTON: i32 = 0x3E;
+
+const MAX_DEPTH: usize = 25;
+
+/// Walk the MSAA tree under the caller's node and time budget, as the UIA
+/// walker runs: a `query` spends `max_elements` on matching rows and filters
+/// the tree to them, and `max_depth` bounds the logical depth, which an
+/// anonymous wrapper does not spend ([`crate::uia::is_anonymous_wrapper`]).
+/// The raw depth stays below [`MAX_DEPTH`], or within `max_depth` when it
+/// asks for more.
+pub fn walk_msaa_tree_budgeted(
+    hwnd: u64,
+    query: Option<&str>,
+    max_depth: usize,
+    budget: &mut WalkBudget,
+) -> UiaTreeResult {
+    if let Some(q) = query {
+        budget.count_matches(q);
+    }
+    unsafe { walk_unsafe(hwnd, query, max_depth, budget) }
+}
+
+type MsaaWalk<'a> = Walk<'a, UiaNode, { MAX_DEPTH - 1 }>;
+
+unsafe fn walk_unsafe(
+    hwnd: u64,
+    query: Option<&str>,
+    max_depth: usize,
+    budget: &mut WalkBudget,
+) -> UiaTreeResult {
+    let hwnd_win = HWND(hwnd as *mut _);
+    let mut raw_root: *mut std::ffi::c_void = null_mut();
+    // AccessibleObjectFromWindow returns IAccessible (as `*mut c_void` typed
+    // via the IID we pass). We pass IID_IAccessible.
+    let iid_iaccessible = IAccessible::IID;
+    let hr = AccessibleObjectFromWindow(
+        hwnd_win,
+        OBJID_CLIENT,
+        &iid_iaccessible,
+        &mut raw_root as *mut _ as *mut _,
+    );
+    if hr.is_err() || raw_root.is_null() {
+        return UiaTreeResult {
+            tree_markdown: format!(
+                "- Window <SAL/VCL — MSAA fallback failed (AccessibleObjectFromWindow hr={hr:?})>\n"
+            ),
+            nodes: Vec::new(),
+            elements_complete: false,
+        };
+    }
+    let root: IAccessible = IAccessible::from_raw(raw_root);
+
+    let mut state = MsaaWalk::new(budget, max_depth);
+    walk(&root, 0, 0, None, &mut state);
+    UiaTreeResult {
+        tree_markdown: state.render(query),
+        nodes: state.nodes,
+        elements_complete: false,
+    }
+}
+
+unsafe fn walk(
+    acc: &IAccessible,
+    depth: usize,
+    logical_depth: usize,
+    parent_index: Option<usize>,
+    state: &mut MsaaWalk<'_>,
+) -> bool {
+    if !state.enter(depth, logical_depth) {
+        return false;
+    }
+
+    let self_var: VARIANT = VARIANT::from(0i32); // CHILDID_SELF
+
+    // Properties — each call wrapped to swallow per-element COM errors.
+    let role_int: Option<i32> = acc
+        .get_accRole(&self_var)
+        .ok()
+        .and_then(|v| variant_to_i32(&v));
+    let name: Option<String> = acc
+        .get_accName(&self_var)
+        .ok()
+        .map(|b| b.to_string())
+        .filter(|s| !s.trim().is_empty());
+    let default_action: Option<String> = acc
+        .get_accDefaultAction(&self_var)
+        .ok()
+        .map(|b| b.to_string())
+        .filter(|s| !s.trim().is_empty());
+
+    // accLocation: out left, top, width, height (screen coords).
+    let rect: Option<(i32, i32, i32, i32)> = {
+        let mut l = 0i32;
+        let mut t = 0i32;
+        let mut w = 0i32;
+        let mut h = 0i32;
+        if acc
+            .accLocation(&mut l, &mut t, &mut w, &mut h, &self_var)
+            .is_ok()
+            && w > 0
+            && h > 0
+        {
+            Some((l, t, l + w, t + h))
+        } else {
+            None
+        }
+    };
+
+    let control_type = role_to_control_type(role_int.unwrap_or(0));
+    let actions = actions_for(role_int.unwrap_or(0), default_action.as_deref());
+    let is_actionable = !actions.is_empty();
+    let has_content = name.is_some();
+    let (child_depth, child_logical_depth) = child_depths(
+        depth,
+        logical_depth,
+        crate::uia::is_anonymous_wrapper(
+            &control_type,
+            name.as_deref(),
+            None,
+            None,
+            None,
+            is_actionable,
+        ),
+    );
+
+    let mut next_parent = parent_index;
+    if is_actionable || has_content {
+        let element_index = is_actionable.then_some(state.indexed);
+        next_parent = element_index.or(parent_index);
+        let (center_x, center_y) = rect
+            .filter(|_| is_actionable)
+            .map(|(l, t, r, b)| ((l + r) / 2, (t + b) / 2))
+            .unwrap_or_default();
+        let node = UiaNode {
+            element_index,
+            control_type,
+            name,
+            actions,
+            value: None,
+            automation_id: None,
+            help_text: None,
+            enabled: None,
+            selected: None,
+            is_password: None,
+            element_ptr: acc.clone().into_raw() as usize,
+            center_x,
+            center_y,
+            rect,
+            msaa_role: role_int,
+            depth,
+            parent_element_index: parent_index,
+            in_web_content: false,
+        };
+        let line = crate::uia::format_node_line(&node);
+        state.push(node, depth, element_index, Some(line));
+    }
+
+    if !state.can_fetch() {
+        return false;
+    }
+    // Even a child that fails to resolve is a provider call. Check the
+    // deadline between calls, and stop every level after a budget refusal.
+    for i in 1..=acc.accChildCount().unwrap_or(0) {
+        if !state.can_fetch() {
+            return false;
+        }
+        if let Ok(child) = acc
+            .get_accChild(&VARIANT::from(i))
+            .and_then(|d| d.cast::<IAccessible>())
+        {
+            if !walk(&child, child_depth, child_logical_depth, next_parent, state) {
+                break;
+            }
+        }
+    }
+    state.can_fetch()
+}
+
+unsafe fn variant_to_i32(v: &VARIANT) -> Option<i32> {
+    if v.vt() == VT_I4 {
+        Some(v.Anonymous.Anonymous.Anonymous.lVal)
+    } else {
+        None
+    }
+}
+
+/// Map MSAA role id → control_type string. For roles not in this list we
+/// emit `Role_<hex>` so the agent at least sees something diagnostic.
+fn role_to_control_type(role: i32) -> String {
+    match role {
+        ROLE_SYSTEM_TITLEBAR => "TitleBar",
+        ROLE_SYSTEM_MENUBAR => "MenuBar",
+        ROLE_SYSTEM_SCROLLBAR => "ScrollBar",
+        ROLE_SYSTEM_WINDOW => "Window",
+        ROLE_SYSTEM_CLIENT => "Pane",
+        ROLE_SYSTEM_MENUPOPUP => "Menu",
+        ROLE_SYSTEM_MENUITEM => "MenuItem",
+        ROLE_SYSTEM_TOOLTIP => "ToolTip",
+        ROLE_SYSTEM_DIALOG => "Window",
+        ROLE_SYSTEM_GROUPING => "Group",
+        ROLE_SYSTEM_TOOLBAR => "ToolBar",
+        ROLE_SYSTEM_STATUSBAR => "StatusBar",
+        ROLE_SYSTEM_LINK => "Hyperlink",
+        ROLE_SYSTEM_LIST => "List",
+        ROLE_SYSTEM_LISTITEM => "ListItem",
+        ROLE_SYSTEM_PAGETAB => "TabItem",
+        ROLE_SYSTEM_PAGETABLIST => "Tab",
+        ROLE_SYSTEM_GRAPHIC => "Image",
+        ROLE_SYSTEM_STATICTEXT => "Text",
+        ROLE_SYSTEM_TEXT => "Edit",
+        ROLE_SYSTEM_PUSHBUTTON => "Button",
+        ROLE_SYSTEM_CHECKBUTTON => "CheckBox",
+        ROLE_SYSTEM_RADIOBUTTON => "RadioButton",
+        ROLE_SYSTEM_COMBOBOX => "ComboBox",
+        ROLE_SYSTEM_PROGRESSBAR => "ProgressBar",
+        ROLE_SYSTEM_SLIDER => "Slider",
+        ROLE_SYSTEM_BUTTONDROPDOWN
+        | ROLE_SYSTEM_BUTTONMENU
+        | ROLE_SYSTEM_BUTTONDROPDOWNGRID
+        | ROLE_SYSTEM_SPLITBUTTON => "SplitButton",
+        0 => "Unknown",
+        other => return format!("Role_0x{:X}", other),
+    }
+    .into()
+}
+
+/// Compute `actions=[...]` for a MSAA element. Roles with a meaningful
+/// default action get `invoke`. Dropdown-flavored roles ALSO get `expand`
+/// so callers can address the dropdown half separately — the click tool
+/// routes `action:"expand"` to a right-edge SendInput click rather than
+/// just calling `accDoDefaultAction` (which fires the press half).
+fn actions_for(role: i32, default_action: Option<&str>) -> Vec<String> {
+    let has_action = default_action
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let mut actions = Vec::new();
+
+    let is_dropdown = matches!(
+        role,
+        ROLE_SYSTEM_BUTTONDROPDOWN
+            | ROLE_SYSTEM_BUTTONMENU
+            | ROLE_SYSTEM_BUTTONDROPDOWNGRID
+            | ROLE_SYSTEM_SPLITBUTTON
+    );
+    let is_clickable = matches!(
+        role,
+        ROLE_SYSTEM_PUSHBUTTON
+            | ROLE_SYSTEM_CHECKBUTTON
+            | ROLE_SYSTEM_RADIOBUTTON
+            | ROLE_SYSTEM_LINK
+            | ROLE_SYSTEM_MENUITEM
+            | ROLE_SYSTEM_LISTITEM
+            | ROLE_SYSTEM_PAGETAB
+            | ROLE_SYSTEM_COMBOBOX
+    );
+
+    if has_action || is_dropdown || is_clickable {
+        actions.push("invoke".into());
+    }
+    if is_dropdown {
+        actions.push("expand".into());
+    }
+    actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The MSAA fallback bounds depth as the UIA walker does: `max_depth`
+    /// bounds the logical depth, and the raw cap stays (#6270).
+    #[test]
+    fn max_depth_bounds_the_logical_depth_under_a_raw_cap() {
+        let within_depth = |depth, logical_depth, max_depth| {
+            MsaaWalk::new(&mut WalkBudget::nodes_only(1), max_depth).enter(depth, logical_depth)
+        };
+        assert!(within_depth(5, 2, 2));
+        assert!(!within_depth(3, 3, 2));
+        assert!(!within_depth(MAX_DEPTH, 2, 2));
+        assert!(within_depth(MAX_DEPTH, MAX_DEPTH, MAX_DEPTH + 5));
+        // The default keeps the historical raw depth.
+        assert!(within_depth(MAX_DEPTH - 1, MAX_DEPTH - 1, MAX_DEPTH - 1));
+        assert!(!within_depth(MAX_DEPTH, MAX_DEPTH, MAX_DEPTH - 1));
+        // A huge caller max_depth cannot overflow the raw cap.
+        assert!(within_depth(usize::MAX, usize::MAX, usize::MAX));
+    }
+}

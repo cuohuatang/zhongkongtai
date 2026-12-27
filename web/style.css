@@ -712,3 +712,10 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
   .nf-grid,.ssh-grid{grid-template-columns:1fr}
   .cloud-modes{grid-template-columns:repeat(2,1fr)}
 }
+
+/* ---------- V0.1.2：方案 A 引擎能力标签与自检状态 ---------- */
+.eng-tags{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 8px}
+.etag{font-size:10px;line-height:1.5;padding:1px 6px;border-radius:999px;
+  border:1px solid var(--blue-line);background:var(--blue-soft);color:var(--blue);white-space:nowrap}
+.fact-row em.ok{font-style:normal;color:var(--teal);font-weight:600}
+.fact-row em.no{font-style:normal;color:var(--amber);font-weight:600}

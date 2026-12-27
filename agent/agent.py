@@ -20,6 +20,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -79,7 +80,7 @@ class Agent:
             "os": platform.platform(), "arch": platform.machine(),
             "machine": platform.node(), "cpu": "", "cores": None, "threads": None,
             "mem_total_gb": None, "disk_total_gb": None, "gpu": "", "ip": "",
-            "agent_version": "V0.1.1",
+            "agent_version": "V0.1.2",
         }
         if psutil is not None:
             try:
@@ -215,22 +216,37 @@ class Agent:
             return None
         return None
 
+    def screen_policy(self) -> dict:
+        """50 台基线：按观看者数量动态调节帧率与心跳，避免 50 路满帧压垮中控台。"""
+        try:
+            p = self._get(f"/api/computer-use/policy/{self.device_id}")
+            if isinstance(p, dict) and "push" in p:
+                return p
+        except Exception:
+            pass
+        return {"push": True, "fps": self.fps, "heartbeat_interval": self.interval}
+
     def screen_loop(self) -> None:
-        gap = 1.0 / self.fps
-        print(f"[Agent {self.device_id}] 真画面采集已启动 {self.fps}fps")
+        print(f"[Agent {self.device_id}] 真画面采集已启动（按需推屏）")
         while not self._stop.is_set():
             t0 = time.time()
             try:
-                frame = self.grab_frame()
-                if frame:
-                    b64, w, h = frame
-                    self._post("/api/agent/screen", {
-                        "device_id": self.device_id,
-                        "frame": b64, "w": w, "h": h,
-                        "ts": time.time(),
-                    }, timeout=4)
+                pol = self.screen_policy()
+                self.interval = max(0.35, float(pol.get("heartbeat_interval") or self.interval))
+                if pol.get("push", True):
+                    frame = self.grab_frame()
+                    if frame:
+                        b64, w, h = frame
+                        self._post("/api/agent/screen", {
+                            "device_id": self.device_id,
+                            "frame": b64, "w": w, "h": h,
+                            "ts": time.time(),
+                        }, timeout=4)
+                    gap = 1.0 / max(0.2, min(12.0, float(pol.get("fps") or self.fps)))
+                else:
+                    gap = 1.0 / max(0.1, min(1.0, float(pol.get("fps") or 0.2)))
             except Exception:
-                pass
+                gap = 1.0 / max(0.2, self.fps)
             remain = gap - (time.time() - t0)
             if remain > 0:
                 self._stop.wait(remain)
@@ -354,6 +370,125 @@ class Agent:
             return True, "osascript"
         return False, "当前系统无可用输入后端，请安装 pyautogui 或 xdotool"
 
+    # ---------- V0.1.2 本地电脑操作引擎（方案 A：Cua Driver + Playwright MCP）----------
+    # 单文件零第三方依赖实现，50 台设备直接复制 agent.py 即可运行；
+    # 只用 MIT / Apache-2.0 本地 stdio MCP，不连任何云、不装 AGPL perception 扩展。
+    def detect_engines(self) -> list[str]:
+        found: list[str] = []
+        if shutil.which("cua-driver") or (Path.home() / ".local" / "bin" / "cua-driver").exists():
+            found.append("cua_driver")
+        if shutil.which("node") and shutil.which("playwright-mcp"):
+            found.append("playwright_mcp")
+        return found
+
+    def _engine_cmd(self, engine: str) -> list[str] | None:
+        if engine == "cua_driver":
+            exe = shutil.which("cua-driver") or str(Path.home() / ".local" / "bin" / "cua-driver")
+            return [exe, "mcp", "--text-only"] if os.path.exists(exe) else None
+        if engine == "playwright_mcp":
+            exe = shutil.which("playwright-mcp")
+            return [exe] if exe else None
+        return None
+
+    def _engine_plan(self, engine: str, command: str) -> list[dict]:
+        raw = (command or "").strip()
+        if raw.startswith("{"):
+            try:
+                obj = json.loads(raw)
+                calls = obj.get("tool_calls") if isinstance(obj, dict) else None
+                if isinstance(calls, list) and calls:
+                    return [c for c in calls if isinstance(c, dict) and c.get("tool")]
+            except Exception:
+                pass
+        urls = re.findall(r"https?://[^\s\"'<>]+", raw)
+        if engine == "playwright_mcp":
+            steps = [{"tool": "browser_navigate", "arguments": {"url": urls[0]}}] if urls else []
+            steps.append({"tool": "browser_snapshot", "arguments": {}})
+            return steps
+        steps = [{"tool": "browser", "arguments": {"action": "open", "url": urls[0]}}] if urls else []
+        steps.append({"tool": "computer", "arguments": {"action": "observe", "instruction": raw[:500]}})
+        return steps
+
+    def run_computer_use(self, command: str, engine: str = "auto") -> tuple[bool, str]:
+        try:
+            text = (command or "").lower()
+            browser = ("http://" in text or "https://" in text or "网页" in text
+                       or "浏览器" in text or "表单" in text or "登录" in text)
+            chosen = engine if engine in ("cua_driver", "playwright_mcp") else (
+                "playwright_mcp" if browser else "cua_driver")
+            cmd = self._engine_cmd(chosen)
+            if not cmd:
+                return False, f"引擎 {chosen} 未安装，请在设置中心一键部署（MIT/Apache-2.0 免费开源，无云依赖）"
+            env = os.environ.copy()
+            env["CUA_DRIVER_PERMISSION_MODE"] = "bounded"
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                    errors="replace", bufsize=1, env=env)
+            rid = 0
+            tools: list[str] = []
+
+            def req(method: str, params: dict) -> dict:
+                nonlocal rid
+                rid += 1
+                cur = rid
+                assert proc.stdin and proc.stdout
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": cur,
+                                             "method": method, "params": params}, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+                while True:
+                    line = proc.stdout.readline()
+                    if not line:
+                        raise RuntimeError("引擎 MCP 进程已退出")
+                    msg = json.loads(line)
+                    if msg.get("id") == cur:
+                        if "error" in msg:
+                            raise RuntimeError(str(msg["error"]))
+                        return msg
+
+            try:
+                req("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                   "clientInfo": {"name": "zk-agent", "version": "0.1.2"}})
+                if proc.stdin:
+                    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized",
+                                                 "params": {}}) + "\n")
+                    proc.stdin.flush()
+                tl = req("tools/list", {})
+                tools = [str(t.get("name", "")) for t in (tl.get("result") or {}).get("tools") or []]
+                alias = {
+                    "browser_navigate": ("browser_navigate", "navigate", "browser"),
+                    "browser_snapshot": ("browser_snapshot", "snapshot", "browser", "computer"),
+                    "computer": ("computer", "get_desktop_state", "get_window_state"),
+                    "apps": ("apps", "list_apps"),
+                    "browser": ("browser", "browser_navigate"),
+                }
+                results: list[str] = []
+                for step in self._engine_plan(chosen, command):
+                    want = str(step.get("tool") or "")
+                    name = next((a for a in alias.get(want, (want,)) if a in tools), None)
+                    if not name:
+                        return False, f"引擎 {chosen} 无可用工具 {want}（实际工具：{','.join(tools[:8])}）"
+                    resp = req("tools/call", {"name": name, "arguments": step.get("arguments") or {}})
+                    if "error" in resp or (resp.get("result") or {}).get("isError"):
+                        return False, f"{name}: {str(resp)[:600]}"
+                    results.append(f"{name}:OK")
+                return True, f"[{chosen}] " + "；".join(results)
+            finally:
+                try:
+                    if proc.stdin:
+                        proc.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+        except Exception as e:
+            return False, f"引擎执行异常：{type(e).__name__}: {e}"
+
     # ---------- 任务执行 ----------
     def run_command(self, command: str) -> tuple[bool, str]:
         if not command:
@@ -380,14 +515,31 @@ class Agent:
         if self.screen:
             t = threading.Thread(target=self.screen_loop, daemon=True)
             t.start()
+        # 上报本机已装引擎，中控台形成 50 台能力矩阵
+        try:
+            self._post("/api/agent/engines", {
+                "device_id": self.device_id, "engines": self.detect_engines(),
+                "version": "V0.1.2",
+            }, timeout=5)
+        except Exception:
+            pass
         while not self._stop.is_set():
             try:
                 self.heartbeat()
                 pending = self._get(f"/api/task/pending/{self.device_id}").get("tasks", [])
                 for t in pending:
-                    print(f"  执行任务 {t['id']}: {t['title']}")
+                    print(f"  执行任务 {t['id']}: {t['title']} (via={t.get('via','agent')})")
                     self.heartbeat(task_id=t["id"])
-                    ok, result = self.run_command(t.get("command", ""))
+                    if t.get("via") == "computer_use":
+                        ok, result = self.run_computer_use(t.get("command", ""), t.get("engine", "auto"))
+                    elif str(t.get("command", "")).startswith("COMPUTER_USE "):
+                        try:
+                            meta = json.loads(t["command"][len("COMPUTER_USE "):])
+                            ok, result = self.run_computer_use(meta.get("command", ""), meta.get("engine", "auto"))
+                        except Exception as e:
+                            ok, result = False, "COMPUTER_USE 参数解析失败: " + str(e)
+                    else:
+                        ok, result = self.run_command(t.get("command", ""))
                     self._post(f"/api/task/{t['id']}/result?ok={'true' if ok else 'false'}",
                                {"result": str(result)})
             except Exception as e:

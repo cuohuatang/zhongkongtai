@@ -30,7 +30,7 @@
 <div id="settingsMask" class="mask" onclick="if(event.target===this)closeSettings()">
   <aside class="drawer setcenter c-center">
     <div class="c-top">
-      <div class="c-top-title"><h2>⚙ 后台设置中心</h2><span class="ver">专业模式 · 16 项配置</span></div>
+      <div class="c-top-title"><h2>⚙ 后台设置中心</h2><span class="ver">专业模式 · 17 项配置</span></div>
       <div class="c-tools">
         <input id="setSearch" placeholder="⌕ 全局搜索设置项…" oninput="filterSetNav()">
         <button onclick="exportConfig()">导出备份</button>
@@ -283,6 +283,32 @@
             <div id="netInfo" class="cfg-tip">—</div>
           </section>
 
+          <!-- 17 电脑操作引擎（方案 A：Cua Driver + Playwright MCP，50 台免费基线） -->
+          <section class="cfg-sec" data-pg="engines">
+            <h3>🤖 电脑操作引擎（方案 A · 50 台免费基线）</h3>
+            <p class="cfg-tip">
+              每台设备的 Agent 用 <b>Cua Driver（MIT，后台并行不抢焦点）</b> 操作原生应用、用
+              <b>Playwright MCP（Apache-2.0，无障碍快照）</b> 操作网页；DSH 负责理解和拆任务，CrossDesk MCP / RustDesk 保留远控兜底。
+              版本锁定、离线包优先、<b>禁用 Cua Cloud 与 AGPL perception 扩展</b>；5 台到 50 台均免费，唯一持续费用为你自己的模型 API Key。
+            </p>
+            <div id="cuEngines" class="facts-box">引擎状态检测中…</div>
+            <div class="cfg-line"><label>自动选引擎</label><input type="checkbox" id="cuAuto" checked><span class="cfg-hint">按任务内容自动分派桌面 / 网页引擎</span></div>
+            <div class="cfg-line"><label>默认引擎</label><select id="cuDefault">
+              <option value="cua_driver">Cua Driver（桌面原生）</option>
+              <option value="playwright_mcp">Playwright MCP（网页）</option>
+            </select></div>
+            <div class="cfg-line"><label>并行上限</label><input type="number" id="cuMax" min="1" max="50" value="8"><span class="cfg-hint">50 台规模全局并发与每设备互斥</span></div>
+            <div class="cfg-line"><label>按需推屏</label><input type="checkbox" id="cuOnDemand" checked><span class="cfg-hint">有人观看才高频上报真画面，节省 50 台带宽</span></div>
+            <div class="cfg-line"><label>部署与自检</label>
+              <button class="mini" onclick="installComputerUse('cua_driver')">部署 Cua 到设备</button>
+              <button class="mini" onclick="installComputerUse('playwright_mcp')">部署 Playwright 到设备</button>
+              <button class="mini" onclick="testComputerUse()">测试连接</button>
+            </div>
+            <div id="cuTestOut" class="cfg-tip"></div>
+            <h4 style="margin:16px 0 8px;font-size:13px;color:var(--fg3)">最近执行轨迹（SQLite 持久化）</h4>
+            <div id="cuTraces" class="cfg-list"></div>
+          </section>
+
           <!-- 15 在线更新与备份诊断（原） -->
           <section class="cfg-sec" data-pg="about">
             <h3>⬡ 在线更新 · 备份与诊断</h3>
@@ -301,7 +327,7 @@
         <!-- 方案 C 右侧：实时外观预览 + 诊断日志 -->
         <aside class="c-side">
           <h4>实时外观预览</h4>
-          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.1</span></div>
+          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.2</span></div>
             <div class="mc"><div class="ms"><i></i><i></i><i></i></div><div class="mm"><i></i><i></i><i></i><i></i></div></div></div>
           <h4 style="margin-top:16px">配置诊断</h4>
           <div class="c-diag" id="diagBox">检测中…</div>
@@ -359,9 +385,15 @@
   <h2 class="sec-title">任务流 <small>下发任务 · 敏感操作需审批</small></h2>
   <div class="taskbar">
     <select id="taskDevice"></select>
-    <select id="taskVia">
+    <select id="taskVia" onchange="document.getElementById('taskEngine').hidden = this.value !== 'computer_use'">
       <option value="agent">Agent 执行</option>
       <option value="dsh">DSH 智能体</option>
+      <option value="computer_use">AI 操控应用（引擎）</option>
+    </select>
+    <select id="taskEngine" hidden>
+      <option value="auto">自动选引擎</option>
+      <option value="cua_driver">Cua（原生应用）</option>
+      <option value="playwright_mcp">Playwright（网页）</option>
     </select>
     <input id="taskTitle" placeholder="任务名称，如：抓取竞品价格">
     <input id="taskCmd" placeholder="命令（可留空，交给 DSH/CrossDesk）">
@@ -371,7 +403,7 @@
   <div id="taskList" class="tasklist"></div>
 
   <footer>
-    底座：DSH-Go (DeepSeek Harness) · 远控：CrossDesk MCP / Freefall · 开机：微联云开机卡 · 组网：Tailscale · 云服务器：直连 / Tailscale / 反向中继 / SSH 隧道
+    底座：DSH-Go (DeepSeek Harness) · 电脑操作引擎：Cua Driver / Playwright MCP（免费开源） · 远控：CrossDesk MCP / Freefall · 开机：微联云开机卡 · 组网：Tailscale / 自建中继 / SSH 隧道
   </footer>
   </div>
 

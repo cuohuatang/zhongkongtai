@@ -19,7 +19,7 @@ import yaml
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from . import config_store
+from . import computer_use, config_store, fleet_state
 from .config import ENV_PATH, ROOT
 from .models import Heartbeat, TaskCreate
 
@@ -62,6 +62,11 @@ DEFAULTS: dict[str, Any] = {
     "animations": True,
     "approval_policy": "confirm",
     "cloud_auto_reconnect": True,
+    # V0.1.2：方案 A 电脑操作引擎 + 50 台免费规模化基线
+    "computer_use_engine": "auto",      # auto | cua_driver | playwright_mcp
+    "computer_use_auto": True,
+    "max_concurrent": 8,                # 全局并发上限（1~50）
+    "screen_on_demand": True,           # 按需推屏：有人看才高频上报
 }
 
 
@@ -162,6 +167,7 @@ def get_ext(password: str | None = None):
             "live": {did: {"ts": f["ts"], "w": f["w"], "h": f["h"]}
                      for did, f in _FRAMES.items() if time.time() - f["ts"] < 10},
         },
+        "computer_use": computer_use.status(),
         "diag": _diagnostics(env),
     }
 
@@ -183,6 +189,12 @@ def _diagnostics(env: dict[str, str]) -> dict[str, Any]:
         {"name": "云服务器连接", "ok": cloud_online > 0, "msg": f"{len(cl['links'])} 条连接 · {cloud_online} 条在线"},
         {"name": "访问口令", "ok": True, "msg": "已启用轻量口令保护"},
         {"name": "在线更新", "ok": True, "msg": f"当前 {updater.read_version()}"},
+        {"name": "电脑操作引擎（方案 A）", "ok": True,
+         "msg": "Cua Driver(MIT) + Playwright MCP(Apache-2.0) · 版本锁定 · 禁用 Cua Cloud/AGPL 扩展"},
+        {"name": "50 台规模化基线", "ok": True,
+         "msg": f"并发上限 {fleet_state.get_config()['max_concurrent']} · "
+                + ("按需推屏已启用" if fleet_state.get_config()["screen_on_demand"] else "持续推屏")
+                + f" · 轨迹 {fleet_state.fleet.summary()['traces']} 条"},
     ]
     return {"checks": checks, "devices": len(devs), "agents_online": online_agents,
             "live_frames": live_frames, "cloud_links": len(cl["links"]), "cloud_online": cloud_online}
@@ -194,7 +206,7 @@ def export_backup(password: str | None = None):
     _auth(password)
     from . import cloud_links
     return {
-        "ok": True, "version": "V0.1.1", "config": load_console(),
+        "ok": True, "version": "V0.1.2", "config": load_console(),
         "cloud_links": [_sanitize_cloud(x) for x in cloud_links._load()["links"]],
     }
 
@@ -239,6 +251,17 @@ def set_ext(payload: dict, password: str | None = None):
         env_updates["DSH_ENABLED"] = payload["dsh_enabled"]
     if env_updates:
         config_store._write_env_file(env_updates)
+    # 同步 50 台基线参数到共享状态
+    fleet_cfg: dict[str, Any] = {}
+    if "computer_use_engine" in payload:
+        eng = str(payload["computer_use_engine"])
+        fleet_cfg["default_engine"] = eng if eng in computer_use.ENGINE_KEYS else "cua_driver"
+    for src, dst in (("computer_use_auto", "auto_route"), ("max_concurrent", "max_concurrent"),
+                     ("screen_on_demand", "screen_on_demand")):
+        if src in payload:
+            fleet_cfg[dst] = payload[src]
+    if fleet_cfg:
+        fleet_state.save_config(fleet_cfg)
     return {"ok": True, "updated_keys": list(env_updates)}
 
 
