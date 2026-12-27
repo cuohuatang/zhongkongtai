@@ -14,74 +14,135 @@
   <div class="brand">⚡ 智能体中控台 <span class="ver" id="verBadge">—</span></div>
   <div class="upd-banner" id="updBanner" onclick="startUpdate()" hidden>🔄 有新版本 <b id="updVer"></b> · 点击在线更新</div>
   <div class="upd-progress" id="updProgress" hidden><div class="upd-bar"><div class="upd-fill" id="updFill"></div></div><div class="upd-text" id="updText">0%</div></div>
-  <button class="pane-toggle" id="toggleRight" onclick="toggleRightPane()" title="展开/收起右侧 DSH-Go Agent 界面">⇥ 展开右栏</button>
+  <div class="hdviews" id="hdviews">
+    <button class="hdv active" data-view="wall" onclick="switchView('wall')" title="桌面墙">🖥 桌面墙</button>
+    <button class="hdv" data-view="deck" onclick="switchView('deck')" title="数据看板">📊 数据看板</button>
+  </div>
+  <span class="hdsp"></span>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
-  <button class="mic" id="micBtn" onclick="toggleVoice()" title="按住或点击说话">🎤 语音</button>
-  <button class="pw" id="setBtn" onclick="openSettings()">⚙ 设置</button>
+  <button class="mic" id="micBtn" onclick="toggleVoice()" title="语音输入">🎙</button>
+  <button class="pw" id="setBtn" onclick="openSettings()" title="后台设置中心">⚙</button>
+  <button class="pane-toggle" id="toggleRight" onclick="toggleRightPane()" title="展开右栏 / 收起右栏">⤢</button>
 </header>
 
-<!-- 设置抽屉：所有配置集中在这里，能留空就留空，能扫码就扫码 -->
+<!-- 设置中心：原设置功能全保留 + 插件市场 / Skill 市场 / 模型供应商全套增强 -->
 <div id="settingsMask" class="mask" onclick="if(event.target===this)closeSettings()">
-  <aside class="drawer">
+  <aside class="drawer setcenter">
     <div class="drawer-head">
-      <h2>⚙ 设置</h2>
+      <h2>⚙ 后台设置中心 <span class="ver">原功能全保留 · 全面增强</span></h2>
       <button class="drawer-close" onclick="closeSettings()">✕</button>
     </div>
-    <div class="drawer-body">
+    <div class="set-body">
+      <nav class="set-nav" id="setNav">
+        <div class="snav-i active" data-page="qr">📱 手机遥控</div>
+        <div class="snav-i" data-page="devices">🔌 设备与开机卡</div>
+        <div class="snav-i" data-page="cross">🖥 远控 CrossDesk</div>
+        <div class="snav-i" data-page="remote">🎯 远程桌面画面</div>
+        <div class="snav-i" data-page="dsh">🤖 DSH 底座</div>
+        <div class="snav-i" data-page="models">⚡ 模型供应商</div>
+        <div class="snav-i" data-page="market">🧩 插件市场</div>
+        <div class="snav-i" data-page="skills">✦ Skill 市场</div>
+        <div class="snav-i" data-page="voice">🎤 语音入口</div>
+        <div class="snav-i" data-page="security">🔑 安全与口令</div>
+        <div class="snav-i" data-page="about">⬡ 更新与网络</div>
+      </nav>
+      <div class="set-main">
+        <div class="drawer-body">
 
-      <section class="cfg-sec">
-        <h3>📱 手机遥控 · 扫码连接</h3>
-        <p class="cfg-tip">手机连到和中控机同一个 Wi-Fi / Tailscale 后，扫下面的码直接打开控制台，不用记 IP。</p>
-        <div class="qr-row">
-          <div class="qr-box" id="qrBox">二维码生成中…</div>
-          <div class="qr-side">
-            <div id="qrUrl" class="qr-url">—</div>
-            <button onclick="copyText(document.getElementById('qrUrl').textContent)">复制地址</button>
-            <p class="cfg-tip">手机没装 CrossDesk 也能用浏览器遥控；要桌面画面见下方 CrossDesk。</p>
+          <section class="cfg-sec" data-pg="qr">
+            <h3>📱 手机遥控 · 扫码连接</h3>
+            <p class="cfg-tip">手机连到和中控机同一个 Wi-Fi / Tailscale 后，扫下面的码直接打开控制台，不用记 IP。</p>
+            <div class="qr-row">
+              <div class="qr-box" id="qrBox">二维码生成中…</div>
+              <div class="qr-side">
+                <div id="qrUrl" class="qr-url">—</div>
+                <button onclick="copyText(document.getElementById('qrUrl').textContent)">复制地址</button>
+                <p class="cfg-tip">手机没装 CrossDesk 也能用浏览器遥控；要桌面画面见「远程桌面画面」。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="cfg-sec" data-pg="devices">
+            <h3>🔌 开机卡 token</h3>
+            <p class="cfg-tip">只在 .env 保存，不进代码库、不回显。留空 = 不改原来的值。每台机填自己那一串。</p>
+            <div id="tokenList" class="cfg-list"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="cross">
+            <h3>🖥️ CrossDesk 远控</h3>
+            <p class="cfg-tip">官方用「9 位 ID + 6 位密码」连接，不支持扫码配对。下面是每台机的连接信息，一键复制去手机 CrossDesk 里填。</p>
+            <div id="crossList" class="cfg-list"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="remote">
+            <h3>🎯 远程桌面画面与直控地址</h3>
+            <p class="cfg-tip">给每台设备填实时画面地址（snapshot_url）与可点击操作的远控流地址（control_url，如 CrossDesk Web / noVNC）。配好后左栏点设备即可直接键鼠操作与全屏；未配流地址时点击画面会转为 Agent 远程操作任务下发。</p>
+            <div id="remoteCfgList" class="cfg-list"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="dsh">
+            <h3>🤖 DSH 智能体底座</h3>
+            <p class="cfg-tip">打开开关 + 填 API Key，对话与 via=DSH 任务才会真正执行。Key 只存 .env。</p>
+            <div class="cfg-line"><label>启用</label><input type="checkbox" id="cfgDshOn"></div>
+            <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
+            <div class="cfg-line"><label>模型</label><input type="text" id="cfgDshModel" placeholder="deepseek-v4-flash"></div>
+            <div class="cfg-line"><label>权限模式</label><select id="cfgPerm"><option value="confirm">敏感操作先确认</option><option value="auto">自动执行</option><option value="plan">仅规划不执行</option></select></div>
+            <div id="dshStatusBox" class="cfg-tip"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="models">
+            <h3>⚡ 模型供应商与模型管理</h3>
+            <p class="cfg-tip">与 DSH-Go 一致的多供应商体系：填 API Key → 选默认模型 → 右栏输入框即时切换。密钥只写 .env，界面只回显「已配置」。</p>
+            <div id="providerList" class="cfg-list"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="market">
+            <h3>🧩 插件市场（安装 · 启用 · 停用）</h3>
+            <p class="cfg-tip">内置 Freefall 主力驾驶员 / OpenSky 备选 / RustDesk 兜底 / CrossDesk MCP 等；可一键分发到设备，也可导入本地插件包。</p>
+            <div class="market-tools">
+              <button class="mini" onclick="showAddPlugin()">＋ 导入本地插件 / Skill</button>
+              <button class="mini" onclick="switchSetPage('skills')">查看 Skill 市场 →</button>
+            </div>
+            <div id="pluginList" class="cfg-list"></div>
+            <div id="pluginOrigList" class="cfg-list" style="display:none"></div>
+            <div id="addPluginBox" class="add-plugin" hidden>
+              <h4>导入自定义插件</h4>
+              <input id="apName" placeholder="插件名称"><input id="apKey" placeholder="标识（英文，可留空）">
+              <select id="apKind"><option value="mcp">MCP</option><option value="agent">驾驶员</option><option value="skill">Skill</option><option value="tool">工具</option></select>
+              <input id="apCmd" placeholder="安装命令（可选）">
+              <button class="primary" onclick="addPlugin()">加入市场</button>
+            </div>
+          </section>
+
+          <section class="cfg-sec" data-pg="skills">
+            <h3>✦ Skill 市场（启用 / 停用）</h3>
+            <p class="cfg-tip">DSH-Go 原生技能集，启用的 Skill 会出现在右栏输入框的「✦ Skill」菜单里，可直接插入对话。</p>
+            <div id="skillList" class="cfg-list"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="voice">
+            <h3>🎤 语音入口</h3>
+            <p class="cfg-tip">聊天框旁的 🎤 用浏览器内置语音识别（Chrome/Edge 支持中文，零服务端零 Key）。说话后文字自动填进输入框，可改可发。</p>
+          </section>
+
+          <section class="cfg-sec" data-pg="security">
+            <h3>🔑 访问口令</h3>
+            <p class="cfg-tip">网页/手机进控制台要输这个口令。留空 = 不改原来的口令。</p>
+            <div class="cfg-line"><label>新口令</label><input type="password" id="cfgPassword" placeholder="留空保持不变"></div>
+          </section>
+
+          <section class="cfg-sec" data-pg="about">
+            <h3>⬡ 网络与在线更新</h3>
+            <p class="cfg-tip">Tailscale 组网状态、版本检测与在线更新：顶栏版本徽章显示当前版本，有新版本点横幅即可带百分比进度在线更新。</p>
+            <div class="cfg-line"><label>当前版本</label><span id="setVer" class="cfg-hint">—</span></div>
+            <div class="cfg-line"><label>在线更新</label><button class="mini" onclick="closeSettings();startUpdate()">检查并在线更新</button></div>
+          </section>
+
+          <div class="drawer-foot">
+            <button class="primary" onclick="saveSettings()">保存设置</button>
+            <span id="saveMsg" class="save-msg"></span>
           </div>
         </div>
-      </section>
-
-      <section class="cfg-sec">
-        <h3>🔌 开机卡 token</h3>
-        <p class="cfg-tip">只在 .env 保存，不进代码库、不回显。留空 = 不改原来的值。每台机填自己那一串。</p>
-        <div id="tokenList" class="cfg-list"></div>
-      </section>
-
-      <section class="cfg-sec">
-        <h3>🖥️ CrossDesk 远控</h3>
-        <p class="cfg-tip">官方用「9 位 ID + 6 位密码」连接，不支持扫码配对。下面是每台机的连接信息，一键复制去手机 CrossDesk 里填。</p>
-        <div id="crossList" class="cfg-list"></div>
-      </section>
-
-      <section class="cfg-sec">
-        <h3>🤖 DSH 智能体</h3>
-        <p class="cfg-tip">打开开关 + 填 DeepSeek API Key，任务选「DSH 智能体」才会真正执行。Key 只存 .env。</p>
-        <div class="cfg-line"><label>启用</label><input type="checkbox" id="cfgDshOn"></div>
-        <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
-        <div class="cfg-line"><label>模型</label><input type="text" id="cfgDshModel" placeholder="deepseek-v4-flash"></div>
-      </section>
-
-      <section class="cfg-sec">
-        <h3>🎤 语音入口</h3>
-        <p class="cfg-tip">聊天框旁的 🎤 用浏览器内置语音识别（Chrome/Edge 支持中文，零服务端零 Key）。说话后文字自动填进任务标题，可改可发。</p>
-      </section>
-
-      <section class="cfg-sec">
-        <h3>🧩 MCP / Skills 管理</h3>
-        <p class="cfg-tip">插件安装到「所有智能体」= 把安装命令下发到每台设备的 Agent 执行。选中插件后可一键分发；本机插件需在 DSH 里装。</p>
-        <div id="pluginList" class="cfg-list"></div>
-      </section>
-
-      <section class="cfg-sec">
-        <h3>🔑 访问口令</h3>
-        <p class="cfg-tip">网页/手机进控制台要输这个口令。留空 = 不改原来的口令。</p>
-        <div class="cfg-line"><label>新口令</label><input type="password" id="cfgPassword" placeholder="留空保持不变"></div>
-      </section>
-
-      <div class="drawer-foot">
-        <button class="primary" onclick="saveSettings()">保存设置</button>
-        <span id="saveMsg" class="save-msg"></span>
       </div>
     </div>
   </aside>
@@ -102,7 +163,7 @@
     <div class="stat"><b id="sTask">0</b><small>任务</small></div>
   </section>
 
-  <!-- 视图 C：桌面预览墙（默认主界面） -->
+  <!-- 视图 C：桌面预览墙（设备卡片 + 选中设备实时桌面直控） -->
   <section id="view-wall" class="view active">
     <div class="batchbar">
       <span class="batch-label">群控</span>
@@ -110,11 +171,25 @@
       <button class="off" onclick="powerAll('off')">全部关机</button>
       <button onclick="powerAll('reboot')">全部重启</button>
       <button onclick="refreshSnapshots()">↻ 刷新画面</button>
-      <span class="batch-hint">点击卡片底部按钮单控 · 画面来自 snapshot_url</span>
+      <span class="batch-hint">点击设备卡片切换下方实时桌面 · 画面来自 snapshot_url / control_url</span>
     </div>
     <div class="wallgrid" id="wallGrid"></div>
-  </section>
 
+    <!-- 选中设备的实时桌面（可点击直接操作 + 全屏远程） -->
+    <div class="remote-pane" id="xRmtArea">
+      <div class="rbar">
+        <span class="rtitle" id="xRmtTitle">🖥 选中一台设备，显示实时桌面</span>
+        <span class="rtools">
+          <button title="鼠标模式" onclick="xRemoteTool('mouse')">🖱</button>
+          <button title="键盘输入" onclick="xRemoteTool('keyboard')">⌨</button>
+          <button title="剪贴板同步" onclick="xRemoteTool('clipboard')">✂</button>
+          <button title="声音" onclick="xRemoteTool('audio')">🔊</button>
+          <button title="放大全屏远程操作" onclick="xRemoteFull(1)">⛶</button>
+        </span>
+      </div>
+      <div class="screen" id="xRmtScreen" onclick="xScreenClick(event)"></div>
+    </div>
+  </section>
 
   <!-- 视图 A：深色驾驶舱数据看板 -->
   <section id="view-deck" class="view">
@@ -137,34 +212,68 @@
   <div id="taskList" class="tasklist"></div>
 
   <footer>
-    底座：DSH (DeepSeek Harness) · 远控：CrossDesk MCP · 开机：微联云开机卡 · 组网：Tailscale
+    底座：DSH-Go (DeepSeek Harness) · 远控：CrossDesk MCP / Freefall · 开机：微联云开机卡 · 组网：Tailscale
   </footer>
   </div><!-- /left-pane -->
 
-  <!-- 右侧常驻栏：嫁接的 DSH-Go 原生对话界面 -->
+  <!-- 可拖拽分隔条：自由拉宽/拉窄右侧 DSH-Go -->
+  <div class="splitter" id="xSplit" title="拖动调整右侧栏宽度"></div>
+
+  <!-- 右侧常驻栏：DSH-Go 原生对话界面与完整输入栏 -->
   <aside class="right-pane" id="rightPane">
     <div class="dsh-bar">
       <span class="dsh-mark">◈</span>
       <span class="dsh-title">DSH-Go Agent</span>
       <span class="dsh-sub">蜂巢 · 原生对话 · MCP</span>
       <span class="dsh-dots"><i></i><i></i><i></i></span>
+      <span class="dsh-actions">
+        <button title="蜂巢" onclick="xToast('蜂巢多智能体拓扑')">⬡</button>
+        <button title="主题" onclick="xToast('DSH-Go 雾蓝主题')">◐</button>
+        <button title="新会话" onclick="xNewChat()">＋</button>
+      </span>
     </div>
     <div class="chat-wrap" id="view-chat">
       <div class="chat-head">
         <span>💬 与智能体对话执行</span>
-        <span class="chat-sub">DSH 底座 · 一句话即任务 · 支持插话与审批</span>
+        <span class="chat-sub">DSH 底座 · 一句话即任务 · 支持文件 / Skill / 模型切换</span>
       </div>
       <div class="chat-list" id="chatList">
-        <div class="chat-msg bot"><div class="bubble">你好！我是中控台 Agent（DSH 底座）。直接说要做的事，比如：「给 5 台电脑部署 Freefall」「把 1 号机关机」「查看 2 号机 CPU」。任务会实时同步到左侧任务流。</div></div>
+        <div class="chat-msg bot"><div class="bubble">你好！我是中控台 Agent（DSH-Go 底座）。直接说要做的事，比如：「给 5 台电脑部署 Freefall」「把 1 号机关机」「查看 2 号机 CPU」。支持上传文件、@ 指定设备、切换模型与 Skill；任务会实时同步到左侧任务流。</div></div>
       </div>
-      <div class="chat-input">
-        <select id="chatDev"></select>
-        <input id="chatText" type="text" placeholder="对智能体说… 回车发送" onkeydown="if(event.key==='Enter')sendChat()">
-        <button class="chat-send" onclick="sendChat()">➤ 发送</button>
+
+      <div class="dsh-composer" id="xComposer">
+        <div class="attach-row" id="xAttachRow" hidden></div>
+        <div class="popmenu" id="xPopMenu" hidden></div>
+        <textarea id="chatText" class="cinput" rows="2" placeholder="输入消息，@ 提及技能或设备，/ 调用命令…"
+          onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat()}"></textarea>
+        <div class="ctools">
+          <input type="file" id="xFileInput" hidden multiple onchange="xUploadFiles(this)">
+          <button class="chip" title="上传文件 / 图片" onclick="document.getElementById('xFileInput').click()">📎</button>
+          <button class="chip" title="插入 Skill" onclick="xPop('skills')">✦ Skill</button>
+          <button class="chip" title="选择目标设备" onclick="xPop('devices')">@</button>
+          <button class="chip model" id="xModelBtn" title="选择模型" onclick="xPop('models')">⚡ <span id="xModelName">deepseek-v4-flash</span> ▾</button>
+          <button class="chip" title="语音输入" onclick="toggleVoice()">🎙</button>
+          <button class="chip" id="xPermBtn" title="权限模式" onclick="xPop('perms')">🛡 先确认 ▾</button>
+          <span class="chat-dev-wrap" title="任务目标设备"><select id="chatDev"></select></span>
+          <button class="chat-send" id="xSendBtn" onclick="sendChat()" title="发送">➤</button>
+        </div>
+        <div class="chint">Enter 发送 · Shift+Enter 换行 · 与 DSH-Go 原生输入栏一致</div>
       </div>
     </div>
   </aside>
 </main>
+
+<!-- 全屏远程操作层 -->
+<div class="fullscreen-remote" id="xRmtFs" hidden>
+  <div class="fsbar">
+    <span>⛶ 全屏远程操作 · <b id="xFsTitle">—</b></span>
+    <span class="fs-tools">
+      <button>🖱 鼠标</button><button>⌨ 键盘</button><button>✂ 剪贴板</button><button>🔊 声音</button>
+      <button onclick="xRemoteFull(0)">✕ 退出全屏 (ESC)</button>
+    </span>
+  </div>
+  <div class="fsscreen" id="xFsScreen" onclick="xScreenClick(event)"></div>
+</div>
 
 <script src="/static/app.js"></script>
 </body>

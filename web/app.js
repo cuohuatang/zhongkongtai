@@ -4,6 +4,11 @@ let ws = null;
 let state = { devices: [], tasks: [] };
 let currentView = 'wall';           // wall=桌面墙（默认主界面） | deck=数据看板
 let snapshotTick = 0;               // 预览图刷新计数，用于绕过缓存
+var xSelectedId = null;             // 当前选中并直控的设备
+var xExt = null;                    // 设置中心扩展数据（插件/Skill/模型供应商）
+var xAttachments = [];              // DSH-Go 输入栏待发送附件
+var xPermission = 'confirm';
+var xPermissionLabel = {confirm: '🛡 先确认 ▾', auto: '🛡 自动执行 ▾', plan: '🛡 仅规划 ▾'};
 
 function setPassword() {
   const v = prompt('输入中控台访问口令：', password);
@@ -16,22 +21,22 @@ function switchView(view) {
   const shell = document.getElementById('shell');
   if (shell) shell.classList.remove('expanded');
   const btn = document.getElementById('toggleRight');
-  if (btn) btn.textContent = '⇥ 展开右栏';
-  document.querySelectorAll('.vt').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  if (btn) btn.textContent = '⤢';
+  document.querySelectorAll('.vt,.hdv').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.getElementById('view-wall').classList.toggle('active', view === 'wall');
   document.getElementById('view-deck').classList.toggle('active', view === 'deck');
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   render();
 }
 
-/** 顶部展开/收起：展开时右侧 DSH-Go 对话栏占满全宽，收起后恢复左右两栏 */
+/** 顶栏图标：展开右栏（全宽专注） / 收起右栏（恢复双栏） */
 function toggleRightPane(forceExpand) {
   const shell = document.getElementById('shell');
   const btn = document.getElementById('toggleRight');
   if (!shell) return;
   const expand = forceExpand === true ? true : !shell.classList.contains('expanded');
   shell.classList.toggle('expanded', expand);
-  if (btn) btn.textContent = expand ? '⌅ 收起右栏' : '⇥ 展开右栏';
+  if (btn) btn.textContent = expand ? '⤡' : '⤢';
   if (expand) loadChat(); else render();
 }
 
@@ -41,7 +46,7 @@ function connect() {
   ws = new WebSocket(`${proto}://${location.host}/ws`);
   const conn = document.getElementById('conn');
   const connText = document.getElementById('connText');
-  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; };
+  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); };
   ws.onclose = () => { conn.classList.remove('on'); connText.textContent = '已断开·重连中'; setTimeout(connect, 3000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
@@ -125,9 +130,9 @@ function renderWall() {
     } else {
       preview = '';
     }
-    return `<div class="wcard ${cls}">
+    return `<div class="wcard ${cls} ${xSelectedId === d.id ? 'selected' : ''}" onclick="xSelectDev('${escapeAttr(d.id)}')">
       <div class="preview">
-        <div class="ph"><span class="mon">🖥️</span><span>暂无画面 · 配置 snapshot_url 后显示</span></div>
+        <div class="ph"><span class="mon">🖥️</span><span>点击卡片 → 下方直控桌面</span></div>
         ${preview}
         <span class="live ${liveOn ? 'on' : ''}">${liveOn ? 'LIVE' : 'OFFLINE'}</span>
         ${aiOperating ? '<span class="ai-tag">✦ AI 操作中</span>' : ''}
@@ -136,10 +141,10 @@ function renderWall() {
         <div class="wcard-head"><h3>${escapeHtml(d.name)}</h3><span class="badge ${bcls}">${btxt}</span></div>
         <div class="wmeta"><b>${d.id}</b> · ${d.os} · ${d.role}${d.task ? ' · 任务 '+escapeHtml(d.task) : ''}</div>
         <div class="wactions">
-          <button class="on" onclick="power('${d.id}','on')">开机</button>
-          <button class="off" onclick="power('${d.id}','off')">关机</button>
-          <button onclick="power('${d.id}','reboot')">重启</button>
-          <button onclick="power('${d.id}','status')">查状态</button>
+          <button class="on" onclick="event.stopPropagation();power('${d.id}','on')">开机</button>
+          <button class="off" onclick="event.stopPropagation();power('${d.id}','off')">关机</button>
+          <button onclick="event.stopPropagation();power('${d.id}','reboot')">重启</button>
+          <button onclick="event.stopPropagation();power('${d.id}','status')">查状态</button>
         </div>
       </div>
     </div>`;
@@ -187,6 +192,8 @@ function render() {
 
   renderWall();
   renderDeck();
+  xRenderRemote();
+  refreshChatDevs();
 
   const sel = document.getElementById('taskDevice');
   const cur = sel.value;
@@ -222,7 +229,9 @@ function toggleVoice() {
     let txt = '';
     for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
     document.getElementById('taskTitle').value = txt;
-    document.getElementById('taskTitle').focus();
+    const chat = document.getElementById('chatText');
+    if (chat) { chat.value = (chat.value ? chat.value + ' ' : '') + txt; chat.focus(); }
+    else document.getElementById('taskTitle').focus();
   };
   recognition.onerror = (e) => { alert('语音识别失败：' + e.error); stopVoice(); };
   recognition.onend = () => { stopVoice(); };
@@ -244,7 +253,7 @@ async function openSettings() {
   document.getElementById('saveMsg').textContent = '';
   try {
     const r = await fetch(`/api/config${P()}`);
-    if (r.status === 401) { document.getElementById('saveMsg').textContent = '口令错误，请重新输入'; return; }
+    if (r.status === 401) { document.getElementById('saveMsg').textContent = '口令错误，请重新输入'; if (!password) setPassword(); return; }
     cfgCache = await r.json();
     renderSettings();
     loadQr();
@@ -418,6 +427,8 @@ async function checkVersion() {
     if (!r.ok) return;
     const d = await r.json();
     showVer(d.current);
+    const sv = document.getElementById('setVer');
+    if (sv) sv.textContent = d.current || '—';
     if (d.update_available && d.latest) {
       document.getElementById('updVer').textContent = d.latest;
       document.getElementById('updBanner').hidden = false;
@@ -475,11 +486,11 @@ function appendChatMsg(t) {
   const list = document.getElementById('chatList');
   if (!list) return;
   const mine = document.querySelector(`.chat-msg[data-tid="${t.id}"]`);
-  if (mine) { mine.querySelector('.bubble').textContent = chatBubble(t); return; }
+  if (mine) { mine.querySelector('.bubble').innerHTML = escapeHtml(chatBubble(t)) + xToolCard(t); return; }
   const div = document.createElement('div');
   div.className = 'chat-msg bot';
   div.dataset.tid = t.id;
-  div.innerHTML = `<div class="bubble">${chatBubble(t)}</div>`;
+  div.innerHTML = `<div class="bubble">${escapeHtml(chatBubble(t))}${xToolCard(t)}</div>`;
   list.appendChild(div);
   list.scrollTop = list.scrollHeight;
 }
@@ -496,19 +507,22 @@ function chatBubble(t) {
 async function sendChat() {
   const input = document.getElementById('chatText');
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !xAttachments.length) return;
   input.value = '';
   const dev = document.getElementById('chatDev').value;
+  const model = (xExt && xExt.config && xExt.config.current_model) || '';
+  const atts = xAttachments.slice();
+  const payload = { message: text || '请处理附件', device_id: dev, model, permission: xPermission, attachments: atts };
+  xAttachments = []; xRenderAttach();
   const list = document.getElementById('chatList');
   const me = document.createElement('div');
   me.className = 'chat-msg me';
-  me.innerHTML = `<div class="bubble">${text}</div>`;
+  me.innerHTML = `<div class="bubble">${escapeHtml(text)}${atts.length ? '\n📎 ' + atts.map(a => escapeHtml(a.name)).join('、') : ''}</div>`;
   list.appendChild(me);
   list.scrollTop = list.scrollHeight;
   try {
     const r = await fetch(`/api/chat${P()}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, device_id: dev }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
     const t = await r.json();
     if (!r.ok) throw new Error(t.detail || '发送失败');
@@ -517,8 +531,353 @@ async function sendChat() {
   } catch (e) {
     const err = document.createElement('div');
     err.className = 'chat-msg bot';
-    err.innerHTML = `<div class="bubble">⚠️ ${e.message || e}</div>`;
+    err.innerHTML = `<div class="bubble">⚠️ ${escapeHtml(e.message || e)}</div>`;
     list.appendChild(err);
     list.scrollTop = list.scrollHeight;
   }
 }
+
+/* =====================================================================
+   V0.0.9：方案 A 完整落地
+   - 左栏选中设备即时显示桌面 + 点击直控 + 全屏远程
+   - 右栏 DSH-Go 原生输入栏（模型 / 上传 / Skill / @ / 语音 / 权限）
+   - 可拖拽分隔条 + 顶栏纯图标展开/收起
+   - 后台设置中心（插件市场 / Skill 市场 / 模型供应商 / 远程配置）
+   ===================================================================== */
+
+function xToolCard(t) {
+  const model = (xExt && xExt.config && xExt.config.current_model) || 'DSH';
+  const st = t.state === 'done' ? '✅ 完成' : t.state === 'failed' ? '❌ 失败' : t.state === 'running' ? '⏳ 执行中' : '📨 已下发';
+  return `<div class="tool-card">🛠 <b>DSH-Go · ${escapeHtml(model)}</b> · ${st} · 任务 #${escapeHtml(t.id || '')}</div>`;
+}
+
+/* ---------- 选中设备与实时桌面直控 ---------- */
+function xSelectDev(id) {
+  xSelectedId = id;
+  renderWall();
+  xRenderRemote();
+}
+
+function xScreenHtml(d, big) {
+  const sep = u => (u && u.includes('?') ? '&' : '?');
+  const tag = `<span class="screen-tag">${d && (d.agent === 'online' || d.power === 'on') ? 'LIVE · 点击画面直接操作' : 'OFFLINE · 可下发开机/操作任务'}</span>`;
+  if (d && d.control_url) {
+    return `<iframe src="${escapeAttr(d.control_url)}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>${tag}`;
+  }
+  if (d && d.snapshot_url) {
+    return `<img src="${escapeAttr(d.snapshot_url + sep(d.snapshot_url) + '_=' + snapshotTick)}" alt="桌面画面">${tag}`;
+  }
+  const name = d ? escapeHtml(d.name) : '未选择设备';
+  return `<div class="screen-ph"><b>${name} · 实时桌面</b>
+    尚未配置 control_url / snapshot_url。<br>
+    点击画面可直接下发远程操作任务；到「⚙ 设置 → 远程桌面画面」填 CrossDesk Web / noVNC 地址即可启用实时流与原生键鼠穿透。</div>${tag}`;
+}
+
+function xRenderRemote() {
+  if (!xSelectedId && state.devices.length) { xSelectedId = state.devices[0].id; renderWall(); }
+  const d = state.devices.find(x => x.id === xSelectedId);
+  const title = document.getElementById('xRmtTitle');
+  const screen = document.getElementById('xRmtScreen');
+  const fsTitle = document.getElementById('xFsTitle');
+  const fsScreen = document.getElementById('xFsScreen');
+  if (title) title.textContent = d ? `🖥 ${d.name} · ${d.os} · 实时桌面（点击直接操作）` : '🖥 选中一台设备，显示实时桌面';
+  if (screen) screen.innerHTML = xScreenHtml(d, false);
+  if (fsTitle) fsTitle.textContent = d ? d.name : '—';
+  if (fsScreen && !document.getElementById('xRmtFs').hidden) fsScreen.innerHTML = xScreenHtml(d, true);
+}
+
+function xScreenClick(ev, fromFs) {
+  const el = fromFs ? document.getElementById('xFsScreen') : document.getElementById('xRmtScreen');
+  const d = state.devices.find(x => x.id === xSelectedId);
+  if (!d) { xToast('请先选中一台设备'); return; }
+  const r = el.getBoundingClientRect();
+  const x = Math.round(ev.clientX - r.left), y = Math.round(ev.clientY - r.top);
+  const cur = document.createElement('span');
+  cur.className = 'screen-cursor'; cur.textContent = '➤';
+  cur.style.left = x + 'px'; cur.style.top = y + 'px';
+  el.appendChild(cur);
+  setTimeout(() => cur.remove(), 1200);
+  if (d.control_url) return;   // 流模式：点击已由 iframe 直接穿透
+  fetch(`/api/remote/input${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ device_id: d.id, type: 'click', x, y, button: 'left' }),
+  }).then(r => r.json()).then(() => xToast(`已向 ${d.name} 下发远程点击 (${x},${y})`)).catch(() => {});
+}
+
+function xRemoteFull(on) {
+  const box = document.getElementById('xRmtFs');
+  box.hidden = !on;
+  if (on) xRenderRemote();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('xRmtFs').hidden) xRemoteFull(0); });
+
+function xRemoteTool(kind) {
+  const d = state.devices.find(x => x.id === xSelectedId);
+  if (!d) { xToast('请先选中一台设备'); return; }
+  if (kind === 'clipboard' && navigator.clipboard) {
+    navigator.clipboard.readText().then(txt => {
+      fetch(`/api/remote/input${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: d.id, type: 'clipboard', text: txt.slice(0, 4000) }) });
+      xToast('剪贴板已同步到 ' + d.name);
+    }).catch(() => xToast('浏览器未授权剪贴板读取'));
+    return;
+  }
+  const map = {mouse:'鼠标模式', keyboard:'键盘输入模式', audio:'音频通道'};
+  xToast(`${d.name}：${map[kind] || kind}${d.control_url ? '（实时通道）' : '（任务通道）'}`);
+}
+
+/* ---------- 可拖拽右栏宽度 ---------- */
+function xLoadPaneWidth() {
+  const w = Number(localStorage.getItem('zk_right_w') || 0);
+  const rp = document.getElementById('rightPane');
+  if (w >= 300 && rp) rp.style.width = Math.min(w, window.innerWidth * .78) + 'px';
+}
+(function () {
+  const sp = document.getElementById('xSplit');
+  const rp = document.getElementById('rightPane');
+  if (!sp || !rp) return;
+  sp.addEventListener('mousedown', e => {
+    sp.classList.add('drag'); e.preventDefault();
+    const mv = ev => {
+      const w = Math.max(300, Math.min(window.innerWidth * .78, window.innerWidth - ev.clientX));
+      rp.style.width = w + 'px';
+    };
+    const up = () => { sp.classList.remove('drag'); localStorage.setItem('zk_right_w', rp.style.width); window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+  });
+})();
+
+/* ---------- DSH-Go 原生输入栏 ---------- */
+function xToast(msg) {
+  let t = document.getElementById('xToast');
+  if (!t) { t = document.createElement('div'); t.id = 'xToast';
+    t.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:99;background:#1c2942;border:1px solid #4d6bfe;color:#e8edfb;padding:9px 16px;border-radius:9px;font-size:12px;box-shadow:0 8px 26px rgba(0,0,0,.4)';
+    document.body.appendChild(t); }
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(t._tid); t._tid = setTimeout(() => { t.style.display = 'none'; }, 2600);
+}
+
+function xPop(kind) {
+  const box = document.getElementById('xPopMenu');
+  if (!box || !box.hidden) { box.hidden = true; return; }
+  const ext = xExt || { providers: [], skills: [], config: {} };
+  let items = [];
+  if (kind === 'models') {
+    ext.providers.forEach(p => p.models.forEach(m => items.push(
+      {label: `⚡ ${m}`, sub: p.name, on: ext.config.current_model === m,
+       act: () => { ext.config.current_model = m; document.getElementById('xModelName').textContent = m;
+                    fetch(`/api/console/ext${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_model:m})}); xToast('已切换模型：' + m); }})));
+  } else if (kind === 'skills') {
+    (ext.skills || []).filter(s => s.enabled).forEach(s => items.push(
+      {label: `✦ ${s.name}`, sub: s.key, act: () => xInsert(`技能：${s.name}（${s.key}）`)}));
+    if (!items.length) items.push({label: '暂无启用 Skill，到设置中心开启', sub: '', act: () => {}});
+  } else if (kind === 'devices') {
+    items.push({label: '@ 中控机本身', sub: '__console__', act: () => { document.getElementById('chatDev').value = '__console__'; xInsert('@中控机 '); }});
+    state.devices.forEach(d => items.push({label: `@ ${d.name}`, sub: d.id,
+      act: () => { document.getElementById('chatDev').value = d.id; xSelectDev(d.id); xInsert('@' + d.name + ' '); }}));
+  } else if (kind === 'perms') {
+    [['confirm','敏感操作先确认'],['auto','自动执行'],['plan','仅规划不执行']].forEach(([k, lbl]) => items.push(
+      {label: '🛡 ' + lbl, sub: k, on: xPermission === k,
+       act: () => { xPermission = k; document.getElementById('xPermBtn').textContent = xPermissionLabel[k];
+                    fetch(`/api/console/ext${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({permission_mode:k})}); xToast('权限模式：' + lbl); }}));
+  }
+  box.innerHTML = items.map((it, i) => `<div class="pi ${it.on ? 'on' : ''}" data-i="${i}">${escapeHtml(it.label)}<small>${escapeHtml(it.sub)}</small></div>`).join('');
+  box.hidden = false;
+  box.querySelectorAll('.pi').forEach(el => el.onclick = () => { items[Number(el.dataset.i)].act(); box.hidden = true; });
+}
+
+function xInsert(txt) {
+  const inp = document.getElementById('chatText');
+  inp.value = (inp.value ? inp.value + ' ' : '') + txt;
+  inp.focus();
+}
+
+async function xUploadFiles(input) {
+  const files = Array.from(input.files || []);
+  for (const f of files) {
+    const fd = new FormData(); fd.append('file', f); if (password) fd.append('password', password);
+    try {
+      const r = await fetch('/api/chat/attach', { method: 'POST', body: fd });
+      const d = await r.json();
+      if (r.ok) { xAttachments.push({name: d.name, url: d.url, size: d.size}); xToast('已附加：' + d.name); }
+      else xToast('上传失败：' + (d.detail || r.status));
+    } catch (e) { xToast('上传失败：' + e); }
+  }
+  input.value = ''; xRenderAttach();
+}
+
+function xRenderAttach() {
+  const row = document.getElementById('xAttachRow');
+  if (!row) return;
+  row.hidden = !xAttachments.length;
+  row.innerHTML = xAttachments.map((a, i) => `<span>📎 ${escapeHtml(a.name)}<b onclick="xAttachments.splice(${i},1);xRenderAttach()">×</b></span>`).join('');
+}
+
+function xNewChat() {
+  document.getElementById('chatList').innerHTML = '<div class="chat-msg bot"><div class="bubble">新会话已开始。我是 DSH-Go 底座 Agent，直接说要做的事即可。</div></div>';
+  chatTaskIds.clear(); xToast('已开启新会话');
+}
+
+/* ---------- 扩展数据加载与设置中心分页 ---------- */
+async function loadExt() {
+  try {
+    const r = await fetch(`/api/console/ext${P()}`);
+    if (r.status === 401 && !password) { setPassword(); return; }
+    if (!r.ok) return;
+    xExt = await r.json();
+    if (xExt.config) {
+      const mn = document.getElementById('xModelName');
+      if (mn) mn.textContent = xExt.config.current_model || 'deepseek-v4-flash';
+      xPermission = xExt.config.permission_mode || 'confirm';
+      const pb = document.getElementById('xPermBtn');
+      if (pb) pb.textContent = xPermissionLabel[xPermission] || '🛡 先确认 ▾';
+    }
+    if (!xSelectedId && state.devices.length) xSelectedId = state.devices[0].id;
+    renderExtSections();
+  } catch (e) { /* 离线静默 */ }
+}
+
+function switchSetPage(pg) {
+  document.querySelectorAll('#setNav .snav-i').forEach(b => b.classList.toggle('active', b.dataset.page === pg));
+  document.querySelectorAll('.set-main .cfg-sec').forEach(s => s.classList.toggle('show', s.dataset.pg === pg));
+}
+
+function renderExtSections() {
+  const ext = xExt;
+  if (!ext) return;
+  // 模型供应商
+  const pm = document.getElementById('providerList');
+  if (pm) pm.innerHTML = ext.providers.map(p => `<div class="plug-card">
+    <div class="plug-top"><span class="pname">⚡ ${escapeHtml(p.name)}</span>
+      <span class="st ${p.api_key_configured ? 'st-yes' : 'st-no'}">${p.api_key_configured ? '✓ 密钥已配置' : '未配置'}</span>
+      <button class="mini" onclick="xUseModel('${escapeAttr(p.models[0])}')">设为默认</button></div>
+    <div class="plug-actions">
+      <input type="password" data-pkey="${escapeAttr(p.key)}" placeholder="${p.api_key_configured ? 'API Key 留空不改' : '粘贴 API Key'}" autocomplete="off">
+      <input type="text" data-purl="${escapeAttr(p.key)}" value="${escapeAttr(p.base_url || '')}" placeholder="Base URL">
+    </div>
+    <div class="pdesc">可用模型：${p.models.map(m => `<a href="#" onclick="xUseModel('${escapeAttr(m)}');return false">${escapeHtml(m)}</a>`).join(' · ')}</div>
+  </div>`).join('');
+
+  // 插件市场（含原一键分发）
+  const pl = document.getElementById('pluginList');
+  if (pl) pl.innerHTML = ext.plugins.map(p => `<div class="plug-card">
+    <div class="plug-top"><span class="pname">${escapeHtml(p.name)}</span>
+      <span class="kind ${p.kind === 'skill' ? 'skill' : ''}">${p.kind === 'skill' ? 'Skill' : (p.kind || 'MCP').toUpperCase()}</span>
+      <button class="mini ${p.enabled ? 'btn-ok' : 'btn-off'}" data-ptog="${escapeAttr(p.key)}" onclick="xTogglePlugin('${escapeAttr(p.key)}',this)">${p.enabled ? '✓ 已启用' : '启用'}</button></div>
+    <div class="pdesc">${escapeHtml(p.desc || '')}${p.hint ? '<br><span style="opacity:.75">' + escapeHtml(p.hint) + '</span>' : ''}</div>
+    <div class="plug-actions">
+      <input type="text" data-path="${escapeAttr(p.key)}" placeholder="${escapeAttr(p.hint || '包路径（可选）')}">
+      <button class="deploy" data-deploy="${escapeAttr(p.key)}" onclick="deployPlugin(this)">装到所有设备</button>
+    </div>
+  </div>`).join('');
+
+  // Skill 市场
+  const sk = document.getElementById('skillList');
+  if (sk) sk.innerHTML = ext.skills.map(s => `<div class="cfg-item">
+    <div class="row1"><span class="pname">✦ ${escapeHtml(s.name)}</span>
+      <button class="mini ${s.enabled ? 'btn-ok' : 'btn-off'}" data-stog="${escapeAttr(s.key)}" onclick="xToggleSkill('${escapeAttr(s.key)}',this)">${s.enabled ? '✓ 已启用' : '启用'}</button></div>
+    <div class="pdesc">${escapeHtml(s.desc)} <span class="mono">(${escapeHtml(s.key)})</span></div>
+  </div>`).join('');
+
+  // 远程画面配置
+  const rc = document.getElementById('remoteCfgList');
+  if (rc) rc.innerHTML = state.devices.map(d => {
+    const cur = (ext.remote && ext.remote.devices && ext.remote.devices[d.id]) || {};
+    return `<div class="cfg-item" style="flex-direction:column;align-items:stretch;gap:6px">
+      <div class="row1"><span class="pname">🖥 ${escapeHtml(d.name)}</span><span class="mono">${escapeHtml(d.id)} · ${escapeHtml(d.os)}</span></div>
+      <input type="text" data-rmt-ctrl="${escapeAttr(d.id)}" value="${escapeAttr(cur.control_url || '')}" placeholder="实时直控流 control_url（CrossDesk Web / noVNC）">
+      <input type="text" data-rmt-snap="${escapeAttr(d.id)}" value="${escapeAttr(cur.snapshot_url || '')}" placeholder="画面快照 snapshot_url">
+      <button class="mini" onclick="xSaveRemoteCfg('${escapeAttr(d.id)}',this)">保存这台设备的远程地址</button>
+    </div>`;
+  }).join('') || '<p class="cfg-tip">还没有设备。</p>';
+  xRenderRemote();
+}
+
+function xUseModel(m) {
+  document.getElementById('xModelName').textContent = m;
+  if (xExt && xExt.config) xExt.config.current_model = m;
+  const cm = document.getElementById('cfgDshModel'); if (cm) cm.value = m;
+  fetch(`/api/console/ext${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_model:m})});
+  xToast('默认模型已设为：' + m);
+}
+
+function xTogglePlugin(key, btn) {
+  const on = btn.textContent.includes('已启用') ? false : true;
+  fetch(`/api/plugins/${encodeURIComponent(key)}/toggle${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})})
+    .then(r => r.json()).then(() => { btn.textContent = on ? '✓ 已启用' : '启用'; btn.className = 'mini ' + (on ? 'btn-ok' : 'btn-off'); xToast((on ? '已启用：' : '已停用：') + key); });
+}
+
+function xToggleSkill(key, btn) {
+  const on = btn.textContent.includes('已启用') ? false : true;
+  fetch(`/api/skills/${encodeURIComponent(key)}/toggle${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})})
+    .then(r => r.json()).then(() => { btn.textContent = on ? '✓ 已启用' : '启用'; btn.className = 'mini ' + (on ? 'btn-ok' : 'btn-off'); xToast((on ? '已启用 Skill：' : '已停用 Skill：') + key); loadExt(); });
+}
+
+async function xSaveRemoteCfg(id, btn) {
+  const ctrl = document.querySelector(`[data-rmt-ctrl="${CSS.escape ? CSS.escape(id) : id}"]`);
+  const snap = document.querySelector(`[data-rmt-snap="${CSS.escape ? CSS.escape(id) : id}"]`);
+  const r = await fetch(`/api/remote/config/${encodeURIComponent(id)}${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({control_url: ctrl ? ctrl.value : '', snapshot_url: snap ? snap.value : ''})});
+  xToast(r.ok ? '远程地址已保存' : '保存失败');
+  if (r.ok) loadExt();
+}
+
+function showAddPlugin() { const b = document.getElementById('addPluginBox'); b.hidden = !b.hidden; }
+async function addPlugin() {
+  const body = { name: document.getElementById('apName').value, key: document.getElementById('apKey').value,
+    kind: document.getElementById('apKind').value, install: document.getElementById('apCmd').value };
+  const r = await fetch(`/api/plugins/market/add${P()}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if (r.ok) { xToast('已加入插件市场'); document.getElementById('addPluginBox').hidden = true; loadExt(); }
+  else xToast('导入失败：' + r.status);
+}
+
+/* ---------- 设置中心：覆盖打开/保存，原字段一项不减 ---------- */
+async function openSettings() {
+  document.getElementById('settingsMask').classList.add('open');
+  document.getElementById('saveMsg').textContent = '';
+  try {
+    const r = await fetch(`/api/config${P()}`);
+    if (r.status === 401) { document.getElementById('saveMsg').textContent = '口令错误，请重新输入'; if (!password) setPassword(); return; }
+    cfgCache = await r.json();
+    renderSettings();
+    loadQr();
+    switchSetPage('qr');
+    loadExt();
+  } catch (e) { document.getElementById('saveMsg').textContent = '配置加载失败：' + e; }
+}
+
+async function saveSettings() {
+  const pwd = document.getElementById('cfgPassword').value;
+  const key = document.getElementById('cfgDshKey').value;
+  const model = document.getElementById('cfgDshModel').value;
+  const tokens = {};
+  document.querySelectorAll('[data-token]').forEach(el => { if (el.value.trim()) tokens[el.dataset.token] = el.value.trim(); });
+  const extPayload = {
+    current_model: (xExt && xExt.config && xExt.config.current_model) || model || '',
+    permission_mode: document.getElementById('cfgPerm') ? document.getElementById('cfgPerm').value : 'confirm',
+  };
+  const pkeyEl = document.querySelector('[data-pkey]');
+  if (pkeyEl && pkeyEl.value.trim()) {
+    extPayload.provider = { key: pkeyEl.dataset.pkey, api_key: pkeyEl.value.trim(),
+      base_url: (document.querySelector(`[data-purl="${CSS.escape ? CSS.escape(pkeyEl.dataset.pkey) : pkeyEl.dataset.pkey}"]`) || {}).value || '' };
+  }
+  const payload = {
+    password: pwd, power_tokens: tokens,
+    dsh: { enabled: document.getElementById('cfgDshOn').checked, api_key: key, model: model },
+    ...extPayload,
+  };
+  const msg = document.getElementById('saveMsg');
+  msg.textContent = '保存中…';
+  try {
+    const r = await fetch(`/api/config${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (r.status === 401) { msg.textContent = '口令错误'; return; }
+    if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
+    const r2 = await fetch(`/api/console/ext${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extPayload) });
+    msg.textContent = r2.ok ? '✓ 已保存，设置立即生效' : '✓ 基础设置已保存';
+    if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
+    cfgCache = await (await fetch(`/api/config${P()}`)).json();
+    renderSettings(); loadExt();
+  } catch (e) { msg.textContent = '保存失败：' + e; }
+}
+
+document.querySelectorAll('#setNav .snav-i').forEach(b => b.addEventListener('click', () => switchSetPage(b.dataset.page)));

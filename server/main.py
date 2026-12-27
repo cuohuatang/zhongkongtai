@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import config_store, dsh, plugins, power, updater
+from . import config_store, console_ext, dsh, plugins, power, updater
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -89,6 +89,7 @@ async def sweep_loop():
 async def lifespan(app: FastAPI):
     global _loop
     _loop = asyncio.get_running_loop()
+    console_ext.setup(hub, check_auth, dispatch_if_dsh)
     task = asyncio.create_task(sweep_loop())
     yield
     task.cancel()
@@ -101,6 +102,9 @@ app = FastAPI(title="智能体中控台", version="0.0.1", lifespan=lifespan)
 def check_auth(password: str | None):
     if password != PASSWORD:
         raise HTTPException(status_code=401, detail="访问口令错误")
+
+
+console_ext.setup(hub, check_auth, dispatch_if_dsh)
 
 
 # ---------- 状态与实时推送 ----------
@@ -282,10 +286,22 @@ def chat(payload: dict, password: str | None = None):
     if not msg:
         raise HTTPException(400, "消息不能为空")
     device_id = str(payload.get("device_id") or "__console__")
+    # DSH-Go 原生输入栏附带信息：模型、权限模式、Skill、上传附件
+    meta: list[str] = []
+    if payload.get("model"):
+        meta.append(f"模型：{payload['model']}")
+    if payload.get("permission"):
+        meta.append(f"权限模式：{payload['permission']}")
+    if payload.get("skill"):
+        meta.append(f"技能：{payload['skill']}")
+    atts = payload.get("attachments")
+    if isinstance(atts, list) and atts:
+        meta.append("附件：" + "、".join(str(a.get("name", a)) if isinstance(a, dict) else str(a) for a in atts))
+    command = msg + ("\n[上下文：" + " | ".join(meta) + "]" if meta else "")
     t = hub.create_task(TaskCreate(
         device_id=device_id,
         title=msg[:60],
-        command=msg,
+        command=command,
         via="dsh",
         require_approval=False,
     ))
@@ -351,6 +367,9 @@ def deploy_plugin(payload: dict, password: str | None = None):
 
     return {"ok": True, "commands": commands, "task_ids": made, "count": len(made)}
 
+
+# ---------- V0.0.9 扩展接口 ----------
+app.include_router(console_ext.router)
 
 # ---------- 静态页面 / PWA ----------
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

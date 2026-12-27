@@ -19,6 +19,8 @@ venv/
 # ===== 运行时数据 =====
 data/*.db
 data/*.json
+data/uploads/
+config/plugins.custom.yaml
 logs/
 *.log
 
