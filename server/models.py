@@ -45,6 +45,10 @@ class DeviceRuntime(BaseModel):
     last_heartbeat: Optional[datetime] = None
     cpu_percent: Optional[float] = None
     mem_percent: Optional[float] = None
+    mem_used_mb: Optional[float] = None
+    mem_total_mb: Optional[float] = None
+    disk_percent: Optional[float] = None
+    hardware: dict[str, Any] = {}
     current_task: Optional[str] = None
     note: str = ""
 
@@ -61,6 +65,10 @@ class DeviceRuntime(BaseModel):
             "last_heartbeat": self.last_heartbeat.isoformat() if self.last_heartbeat else None,
             "cpu": self.cpu_percent,
             "mem": self.mem_percent,
+            "mem_used_mb": self.mem_used_mb,
+            "mem_total_mb": self.mem_total_mb,
+            "disk_percent": self.disk_percent,
+            "hardware": self.hardware,
             "task": self.current_task,
             "note": self.note,
         }
@@ -70,6 +78,10 @@ class Heartbeat(BaseModel):
     device_id: str
     cpu_percent: Optional[float] = None
     mem_percent: Optional[float] = None
+    mem_used_mb: Optional[float] = None
+    mem_total_mb: Optional[float] = None
+    disk_percent: Optional[float] = None
+    hardware: Optional[dict[str, Any]] = None
     task_id: Optional[str] = None
     ts: Optional[datetime] = None
 

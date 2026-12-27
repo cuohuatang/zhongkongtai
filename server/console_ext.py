@@ -7,19 +7,21 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from . import config_store
 from .config import ENV_PATH, ROOT
-from .models import TaskCreate
+from .models import Heartbeat, TaskCreate
 
 router = APIRouter()
 
@@ -30,6 +32,8 @@ CONSOLE_JSON = DATA_DIR / "console.json"
 _hub = None
 _auth = None
 _dispatch = None
+# 设备端 Agent 主动上报的最新真画面帧（内存缓存，不落盘）
+_FRAMES: dict[str, dict[str, Any]] = {}
 
 
 def setup(hub, check_auth, dispatch_if_dsh) -> None:
@@ -49,6 +53,15 @@ DEFAULTS: dict[str, Any] = {
     "permission_mode": "confirm",       # confirm | auto | plan
     "right_pane_width": 460,
     "remote_mode": "auto",              # auto | stream | task
+    # V0.1.0：方案 C 外观与交互偏好（三端同步持久化）
+    "theme": "mist",                    # light | dark | mist（原生雾蓝）
+    "density": "normal",                # compact | normal | comfortable
+    "font_size": 14,
+    "ui_radius": 12,
+    "show_update_badge": True,
+    "animations": True,
+    "approval_policy": "confirm",
+    "cloud_auto_reconnect": True,
 }
 
 
@@ -146,8 +159,57 @@ def get_ext(password: str | None = None):
         "remote": {
             "devices": {did: {"snapshot_url": d.cfg.snapshot_url, "control_url": d.cfg.control_url}
                         for did, d in _hub.devices.items()},
+            "live": {did: {"ts": f["ts"], "w": f["w"], "h": f["h"]}
+                     for did, f in _FRAMES.items() if time.time() - f["ts"] < 10},
         },
+        "diag": _diagnostics(env),
     }
+
+
+def _diagnostics(env: dict[str, str]) -> dict[str, Any]:
+    """设置中心实时诊断：所有开关与通道的真实状态，不含任何密钥。"""
+    from . import cloud_links, updater
+    devs = list(_hub.devices.values())
+    online_agents = sum(1 for d in devs if d.agent.value == "online")
+    now = time.time()
+    live_frames = sum(1 for f in _FRAMES.values() if now - f["ts"] < 12)
+    cl = cloud_links._load()
+    cloud_online = sum(1 for x in cl["links"] if x.get("status") == "online" or cloud_links._RELAY.get(x["id"]))
+    dsh_ok = env.get("DSH_ENABLED", "false").lower() in {"1", "true", "yes", "on"} and _configured(env.get("DEEPSEEK_API_KEY"))
+    checks = [
+        {"name": "设备清单与心跳通道", "ok": len(devs) > 0, "msg": f"{len(devs)} 台设备 · {online_agents} 台 Agent 在线"},
+        {"name": "零配置真画面 Agent", "ok": live_frames > 0, "msg": f"{live_frames} 路真画面实时上报"},
+        {"name": "DSH 智能体底座", "ok": bool(dsh_ok), "msg": "已就绪" if dsh_ok else "待配置 DSH_ENABLED 与 API Key"},
+        {"name": "云服务器连接", "ok": cloud_online > 0, "msg": f"{len(cl['links'])} 条连接 · {cloud_online} 条在线"},
+        {"name": "访问口令", "ok": True, "msg": "已启用轻量口令保护"},
+        {"name": "在线更新", "ok": True, "msg": f"当前 {updater.read_version()}"},
+    ]
+    return {"checks": checks, "devices": len(devs), "agents_online": online_agents,
+            "live_frames": live_frames, "cloud_links": len(cl["links"]), "cloud_online": cloud_online}
+
+
+# ---------- 配置备份与恢复（不含密钥） ----------
+@router.get("/api/console/backup")
+def export_backup(password: str | None = None):
+    _auth(password)
+    from . import cloud_links
+    return {
+        "ok": True, "version": "V0.1.0", "config": load_console(),
+        "cloud_links": [_sanitize_cloud(x) for x in cloud_links._load()["links"]],
+    }
+
+
+def _sanitize_cloud(x: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in x.items() if k not in ("token", "error")}
+
+
+@router.post("/api/console/backup")
+def import_backup(payload: dict, password: str | None = None):
+    _auth(password)
+    cfg = payload.get("config")
+    if isinstance(cfg, dict):
+        save_console(cfg)
+    return {"ok": True, "message": "配置已恢复（密钥需单独填写）"}
 
 
 @router.post("/api/console/ext")
@@ -233,6 +295,136 @@ def toggle_skill(key: str, payload: dict, password: str | None = None):
     return {"ok": True, "key": key, "enabled": cfg["enabled_skills"][key]}
 
 
+# ---------- 远程桌面：零配置真画面（设备端 Agent 主动上报 + 一键部署脚本） ----------
+def _base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}".rstrip("/")
+
+
+@router.post("/api/agent/screen")
+def agent_screen(payload: dict, request: Request):
+    """设备端 Agent 上报真实屏幕帧（免口令，靠已注册 device_id 识别，与心跳一致）。"""
+    did = str(payload.get("device_id", "")).strip()
+    if did not in _hub.devices:
+        raise HTTPException(404, "未注册的设备")
+    raw = str(payload.get("frame", "")).strip()
+    if not raw or len(raw) > 3_000_000:
+        raise HTTPException(400, "画面帧为空或过大")
+    data_uri = raw if raw.startswith("data:image/") else "data:image/jpeg;base64," + raw
+    now = time.time()
+    frame = {"frame": data_uri, "w": int(payload.get("w") or 0),
+             "h": int(payload.get("h") or 0), "ts": now}
+    _FRAMES[did] = frame
+    # 顺带保活：Agent 在线即视为设备 Agent 在线
+    try:
+        _hub.heartbeat(Heartbeat(device_id=did, cpu_percent=payload.get("cpu_percent"),
+                                 mem_percent=payload.get("mem_percent")))
+    except Exception:
+        pass
+    _hub.broadcast_sync({"type": "screen_frame", "device_id": did,
+                         "frame": data_uri, "w": frame["w"], "h": frame["h"], "ts": now})
+    return {"ok": True}
+
+
+@router.get("/api/remote/frame/{device_id}")
+def remote_frame(device_id: str, password: str | None = None):
+    """读取某设备最新真实画面帧（JPEG），供三端统一显示。"""
+    _auth(password)
+    f = _FRAMES.get(device_id)
+    if not f or time.time() - f["ts"] > 12:
+        raise HTTPException(404, "暂无实时画面，等待设备 Agent 连接")
+    raw = f["frame"].split(",", 1)[-1]
+    try:
+        return Response(content=base64.b64decode(raw), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store"})
+    except Exception:
+        raise HTTPException(500, "画面帧损坏")
+
+
+@router.get("/api/remote/agent.py")
+def download_agent():
+    """下发升级版设备端 Agent（含屏幕采集 + 键鼠直控）。"""
+    p = ROOT / "agent" / "agent.py"
+    if not p.is_file():
+        raise HTTPException(404, "agent.py 不存在")
+    return PlainTextResponse(p.read_text(encoding="utf-8"),
+                             media_type="text/x-python; charset=utf-8")
+
+
+@router.get("/api/remote/agent-setup/{device_id}.{ext}")
+def agent_setup(device_id: str, ext: str, request: Request):
+    """按设备一键生成 Agent 安装脚本：内嵌中控机地址与设备 ID，目标机双击即用、零填写。"""
+    _auth(request.query_params.get("password"))
+    if device_id not in _hub.devices:
+        raise HTTPException(404, "设备不存在")
+    if ext not in ("bat", "sh"):
+        raise HTTPException(400, "仅支持 bat / sh")
+    server = _base_url(request)
+    if ext == "bat":
+        script = f'''@echo off
+chcp 65001 >nul
+set "ZK_SERVER={server}"
+set "ZK_ID={device_id}"
+set "ZK_DIR=%USERPROFILE%\\zk-agent"
+if not exist "%ZK_DIR%" mkdir "%ZK_DIR%"
+echo [1/4] 检测 Python 环境...
+where python >nul 2>nul || (
+  echo 未检测到 Python，正在自动安装...
+  powershell -NoProfile -Command "$p='$env:TEMP\\zk-python.exe'; Invoke-WebRequest 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe' -OutFile $p; Start-Process $p -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1','Include_pip=1' -Wait; Remove-Item $p"
+)
+echo [2/4] 安装画面采集与键鼠依赖...
+python -m pip install --quiet --disable-pip-version-check --upgrade pip
+python -m pip install --quiet psutil pillow pyautogui || python -m pip install --quiet psutil pillow
+echo [3/4] 下载并配置 Agent...
+powershell -NoProfile -Command "Invoke-WebRequest '%ZK_SERVER%/api/remote/agent.py' -OutFile '%ZK_DIR%\\agent.py'"
+(
+echo @echo off
+echo cd /d "%ZK_DIR%"
+echo pythonw agent.py --server "%ZK_SERVER%" --id "%ZK_ID%" --screen --fps 3
+) > "%ZK_DIR%\\start-agent.bat"
+copy /Y "%ZK_DIR%\\start-agent.bat" "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\zk-agent.bat" >nul 2>nul
+echo [4/4] 启动真画面 Agent...
+start "" /min "%ZK_DIR%\\start-agent.bat"
+echo.
+echo  已启动！回到中控台选中本设备即可看到实时桌面并直接键鼠操作。
+echo  本脚本已写入开机自启，以后无需再次运行。
+pause
+'''
+        return Response(content=script, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="zk-agent-{device_id}.bat"'})
+    script = f'''#!/usr/bin/env bash
+set -e
+ZK_SERVER="{server}"
+ZK_ID="{device_id}"
+ZK_DIR="$HOME/.zk-agent"
+mkdir -p "$ZK_DIR"
+echo "[1/4] 检测 Python 环境..."
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "未检测到 python3，请先安装：sudo apt install -y python3 python3-pip"
+  exit 1
+fi
+echo "[2/4] 安装画面采集与键鼠依赖..."
+python3 -m pip install --quiet --break-system-packages psutil pillow pyautogui 2>/dev/null \\
+  || python3 -m pip install --quiet psutil pillow 2>/dev/null || true
+echo "[3/4] 下载并配置 Agent..."
+curl -fsSL "$ZK_SERVER/api/remote/agent.py" -o "$ZK_DIR/agent.py"
+cat > "$ZK_DIR/start.sh" <<EOF
+#!/usr/bin/env bash
+cd "$ZK_DIR"
+exec python3 agent.py --server "$ZK_SERVER" --id "$ZK_ID" --screen --fps 3
+EOF
+chmod +x "$ZK_DIR/start.sh"
+(crontab -l 2>/dev/null | grep -v 'zk-agent/start.sh'; echo "@reboot $ZK_DIR/start.sh >> $ZK_DIR/agent.log 2>&1") | crontab - 2>/dev/null || true
+echo "[4/4] 启动真画面 Agent..."
+nohup "$ZK_DIR/start.sh" >> "$ZK_DIR/agent.log" 2>&1 &
+sleep 1
+echo "  已启动！回到中控台选中本设备即可看到实时桌面并直接键鼠操作。"
+'''
+    return Response(content=script, media_type="application/x-sh",
+                    headers={"Content-Disposition": f'attachment; filename="zk-agent-{device_id}.sh"'})
+
+
 # ---------- 远程桌面：画面地址 + 键鼠直接操作 ----------
 @router.get("/api/remote/screen/{device_id}")
 def remote_screen(device_id: str, password: str | None = None):
@@ -258,6 +450,9 @@ def remote_input(payload: dict, password: str | None = None):
     ev = {
         "device_id": did, "type": str(payload.get("type", "click")),
         "x": payload.get("x", 0), "y": payload.get("y", 0),
+        "rx": payload.get("rx"), "ry": payload.get("ry"),
+        "vw": payload.get("vw"), "vh": payload.get("vh"),
+        "delta": payload.get("delta", 0),
         "key": payload.get("key", ""), "text": payload.get("text", ""),
         "button": payload.get("button", "left"),
     }

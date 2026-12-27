@@ -16,11 +16,12 @@ from pathlib import Path
 
 import qrcode
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import config_store, console_ext, dsh, plugins, power, updater
+from . import cloud_links, config_store, console_ext, dsh, plugins, power, updater
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -90,12 +91,15 @@ async def lifespan(app: FastAPI):
     global _loop
     _loop = asyncio.get_running_loop()
     console_ext.setup(hub, check_auth, dispatch_if_dsh)
+    cloud_links.start_monitor()
     task = asyncio.create_task(sweep_loop())
     yield
     task.cancel()
 
 
-app = FastAPI(title="智能体中控台", version="0.0.1", lifespan=lifespan)
+app = FastAPI(title="智能体中控台", version="0.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
+                   allow_headers=["*"], allow_credentials=False)
 
 
 # ---------- 鉴权（轻量口令，V0.01）----------
@@ -105,6 +109,7 @@ def check_auth(password: str | None):
 
 
 console_ext.setup(hub, check_auth, dispatch_if_dsh)
+cloud_links.setup(hub, check_auth)
 
 
 # ---------- 状态与实时推送 ----------
@@ -368,8 +373,9 @@ def deploy_plugin(payload: dict, password: str | None = None):
     return {"ok": True, "commands": commands, "task_ids": made, "count": len(made)}
 
 
-# ---------- V0.0.9 扩展接口 ----------
+# ---------- V0.0.9 / V0.1.0 扩展接口 ----------
 app.include_router(console_ext.router)
+app.include_router(cloud_links.router)
 
 # ---------- 静态页面 / PWA ----------
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

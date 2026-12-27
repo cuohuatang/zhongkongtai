@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import time
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from .models import (
@@ -15,14 +18,49 @@ from .models import (
 class Hub:
     """中控台的内存状态中心。单进程 V0.01 足够；后续可换 Redis。"""
 
+    HW_CACHE = Path(__file__).resolve().parent.parent / "data" / "device_hardware.json"
+
     def __init__(self, devices: list[DeviceConfig], power_api: dict):
         self.power_api = power_api
+        self._hw_cache: dict[str, dict[str, Any]] = self._load_hw_cache()
+        self._hw_saved = 0.0
         self.devices: dict[str, DeviceRuntime] = {
-            d.id: DeviceRuntime(cfg=d) for d in devices
+            d.id: self._restore_hw(DeviceRuntime(cfg=d)) for d in devices
         }
         self.tasks: dict[str, Task] = {}
         self.subscribers: set[asyncio.Queue] = set()
         self.heartbeat_timeout = 45  # 秒，超过则判定 Agent 离线
+
+    @classmethod
+    def _load_hw_cache(cls) -> dict[str, dict[str, Any]]:
+        try:
+            if cls.HW_CACHE.exists():
+                d = json.loads(cls.HW_CACHE.read_text(encoding="utf-8"))
+                if isinstance(d, dict):
+                    return d
+        except Exception:
+            pass
+        return {}
+
+    def _restore_hw(self, rt: DeviceRuntime) -> DeviceRuntime:
+        cached = self._hw_cache.get(rt.cfg.id)
+        if isinstance(cached, dict):
+            if isinstance(cached.get("hardware"), dict):
+                rt.hardware = cached["hardware"]
+            for k in ("cpu_percent", "mem_percent", "mem_used_mb", "mem_total_mb", "disk_percent"):
+                setattr(rt, k, cached.get(k))
+        return rt
+
+    def _save_hw_cache(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and now - self._hw_saved < 3:
+            return
+        self._hw_saved = now
+        try:
+            self.HW_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            self.HW_CACHE.write_text(json.dumps(self._hw_cache, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
     # ---------- 设备 ----------
     def add_device(self, cfg: DeviceConfig) -> None:
@@ -42,12 +80,15 @@ class Hub:
         self.power_api = power_api
         self.devices = {}
         for cfg in devices:
-            rt = DeviceRuntime(cfg=cfg)
+            rt = self._restore_hw(DeviceRuntime(cfg=cfg))
             if cfg.id in old:
                 prev = old[cfg.id]
                 rt.power, rt.agent = prev.power, prev.agent
                 rt.last_heartbeat = prev.last_heartbeat
                 rt.cpu_percent, rt.mem_percent = prev.cpu_percent, prev.mem_percent
+                rt.mem_used_mb, rt.mem_total_mb = prev.mem_used_mb, prev.mem_total_mb
+                rt.disk_percent = prev.disk_percent
+                rt.hardware = dict(prev.hardware)
                 rt.current_task, rt.note = prev.current_task, prev.note
             self.devices[cfg.id] = rt
         for gone in set(old) - set(self.devices):
@@ -69,10 +110,27 @@ class Hub:
         rt.last_heartbeat = hb.ts or datetime.now()
         rt.cpu_percent = hb.cpu_percent
         rt.mem_percent = hb.mem_percent
+        if hb.mem_used_mb is not None:
+            rt.mem_used_mb = hb.mem_used_mb
+        if hb.mem_total_mb is not None:
+            rt.mem_total_mb = hb.mem_total_mb
+        if hb.disk_percent is not None:
+            rt.disk_percent = hb.disk_percent
+        if isinstance(hb.hardware, dict) and hb.hardware:
+            rt.hardware = hb.hardware
         if rt.power in (PowerState.OFF, PowerState.UNKNOWN, PowerState.BOOTING):
             rt.power = PowerState.ON  # 心跳即证明已开机上线
         rt.agent = AgentState.BUSY if hb.task_id else AgentState.ONLINE
         rt.note = ""
+        self._hw_cache[hb.device_id] = {
+            "hardware": rt.hardware,
+            "cpu_percent": rt.cpu_percent,
+            "mem_percent": rt.mem_percent,
+            "mem_used_mb": rt.mem_used_mb,
+            "mem_total_mb": rt.mem_total_mb,
+            "disk_percent": rt.disk_percent,
+        }
+        self._save_hw_cache()
         self.broadcast_sync({"type": "device", "device": rt.to_ws()})
         return True
 

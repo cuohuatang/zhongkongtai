@@ -1,5 +1,19 @@
 /* 中控台前端：WebSocket 实时状态 + 桌面墙/数据看板双视图 + 群控 + 任务流。*/
 let password = sessionStorage.getItem('zk_password') || '';
+// V0.1.0：云服务器连接目标（空 = 本机中控台）
+const CLOUD_BASE_KEY = 'zk_cloud_base';
+const CLOUD_PASS_KEY = 'zk_cloud_pass';
+function apiBase() { return localStorage.getItem(CLOUD_BASE_KEY) || ''; }
+function currentPassword() { return localStorage.getItem(CLOUD_PASS_KEY) || password; }
+(function () {
+  const orig = window.fetch.bind(window);
+  window.fetch = function (url, opt) {
+    if (typeof url === 'string' && url.startsWith('/') && apiBase()) {
+      url = apiBase().replace(/\/$/, '') + url;
+    }
+    return orig(url, opt);
+  };
+})();
 let ws = null;
 let state = { devices: [], tasks: [] };
 let currentView = 'wall';           // wall=桌面墙（默认主界面） | deck=数据看板
@@ -42,15 +56,19 @@ function toggleRightPane(forceExpand) {
 
 function connect() {
   if (ws) ws.close();
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const base = apiBase();
+  const u = base ? new URL(base) : null;
+  const proto = (u ? u.protocol : location.protocol) === 'https:' ? 'wss' : 'ws';
+  const host = u ? u.host : location.host;
+  const pw = currentPassword();
+  ws = new WebSocket(`${proto}://${host}/ws${pw ? '?password=' + encodeURIComponent(pw) : ''}`);
   const conn = document.getElementById('conn');
   const connText = document.getElementById('connText');
   ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); };
   ws.onclose = () => { conn.classList.remove('on'); connText.textContent = '已断开·重连中'; setTimeout(connect, 3000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
-    if (msg.type === 'snapshot') { state.devices = msg.devices; state.tasks = msg.tasks; }
+    if (msg.type === 'snapshot') { state.devices = msg.devices; state.tasks = msg.tasks; if (xExt) applyLiveFlags(); }
     else if (msg.type === 'device') {
       const i = state.devices.findIndex(d => d.id === msg.device.id);
       if (i >= 0) state.devices[i] = msg.device; else state.devices.push(msg.device);
@@ -61,12 +79,27 @@ function connect() {
       if (i >= 0) state.tasks[i] = msg.task; else state.tasks.push(msg.task);
       if (chatTaskIds.has(msg.task.id)) appendChatMsg(msg.task);
     }
+    else if (msg.type === 'screen_frame') {
+      const d = state.devices.find(x => x.id === msg.device_id);
+      if (d) { d.live = true; d.frame = msg.frame; d.frame_w = msg.w; d.frame_h = msg.h; d.frame_ts = msg.ts; }
+      if (xSelectedId === msg.device_id) {
+        if (!document.getElementById('xLiveImg')) xRenderRemote();
+        const img = document.getElementById('xLiveImg');
+        if (img) img.src = msg.frame;
+        const lag = Math.max(0, Math.round((Date.now() / 1000 - msg.ts) * 1000));
+        const tag = document.querySelector('#xRmtScreen .live-badge');
+        if (tag) tag.textContent = 'LIVE 真画面 · ' + lag + 'ms · 点击直控';
+      }
+      return; // 高频画面帧不触发整页重渲染，避免闪烁
+    }
+    else if (msg.type === 'cloud_link') { loadCloudLinks(); }
+    else if (msg.type === 'cloud_relay') { /* 云端中继心跳，状态由 cloud_link 驱动 */ }
     else if (msg.type === 'update') { onUpdateEvent(msg); }
     render();
   };
 }
 
-const P = () => password ? `?password=${encodeURIComponent(password)}` : '';
+const P = () => { const pw = currentPassword(); return pw ? `?password=${encodeURIComponent(pw)}` : ''; };
 
 async function power(id, action) {
   if (!confirm(`确认对 ${id} 执行「${action}」？`)) return;
@@ -114,6 +147,74 @@ function badgeOf(d) {
        : ['b-off', '离线'];
 }
 
+/* ---------- 硬件配置与内存实时占用（V0.1.0） ---------- */
+function hwInfo(d) {
+  const h = d.hardware || {};
+  return {
+    cpu: h.cpu || '—',
+    cores: h.cores ? `${h.cores}核${h.threads ? '/' + h.threads + '线程' : ''}` : '',
+    memGb: h.mem_total_gb ? `${h.mem_total_gb} GB` : (d.mem_total_mb ? (d.mem_total_mb / 1024).toFixed(1) + ' GB' : ''),
+    diskGb: h.disk_total_gb ? `${h.disk_total_gb} GB` : '',
+    gpu: h.gpu || '',
+    osFull: h.os || d.os || '',
+    ip: h.ip || d.ip || '',
+  };
+}
+function meterColor(p) {
+  return p == null ? '#6f7fa9' : p >= 85 ? '#ff8a94' : p >= 60 ? '#f6c76b' : '#6ee7a8';
+}
+function memText(d) {
+  if (d.mem == null) return '等待 Agent 上报';
+  const used = d.mem_used_mb ? `${(d.mem_used_mb / 1024).toFixed(1)}G` : '';
+  const total = d.mem_total_mb ? `${(d.mem_total_mb / 1024).toFixed(1)}G` : (hwInfo(d).memGb || '');
+  return `${Number(d.mem).toFixed(0)}%${used || total ? ' · ' + used + (used && total ? '/' : '') + total : ''}`;
+}
+function hwMeterHtml(d) {
+  const hw = hwInfo(d);
+  const cpu = d.cpu == null ? null : Number(d.cpu);
+  const mem = d.mem == null ? null : Number(d.mem);
+  const disk = d.disk_percent == null ? null : Number(d.disk_percent);
+  return `<div class="hw-strip" title="点击查看完整硬件配置">
+      <div class="hw-spec">${escapeHtml(hw.cpu === '—' ? '硬件待上报' : hw.cpu)}${hw.cores ? ' · ' + escapeHtml(hw.cores) : ''}${hw.memGb ? ' · 内存 ' + escapeHtml(hw.memGb) : ''}${hw.gpu ? ' · ' + escapeHtml(hw.gpu) : ''}</div>
+      <div class="hw-meters">
+        <span class="hm" title="CPU 实时占用"><i>CPU</i><u><b style="width:${cpu ?? 0}%;background:${meterColor(cpu)}"></b></u><em>${cpu == null ? '—' : cpu.toFixed(0) + '%'}</em></span>
+        <span class="hm" title="内存实时占用 ${escapeHtml(memText(d))}"><i>内存</i><u><b style="width:${mem ?? 0}%;background:${meterColor(mem)}"></b></u><em>${escapeHtml(memText(d))}</em></span>
+        ${disk != null ? `<span class="hm" title="磁盘占用"><i>磁盘</i><u><b style="width:${disk}%;background:${meterColor(disk)}"></b></u><em>${disk.toFixed(0)}%</em></span>` : ''}
+      </div>
+    </div>`;
+}
+
+function xHwBarHtml(d) {
+  const hw = hwInfo(d);
+  return `<span class="hwb-item"><b>CPU</b> ${escapeHtml(hw.cpu)}${hw.cores ? ' (' + escapeHtml(hw.cores) + ')' : ''} <em>${d.cpu == null ? '—' : Number(d.cpu).toFixed(0) + '%'}</em></span>
+    <span class="hwb-item"><b>内存</b> ${escapeHtml(hw.memGb || '—')} <em>${escapeHtml(memText(d))}</em></span>
+    ${hw.diskGb ? `<span class="hwb-item"><b>磁盘</b> ${escapeHtml(hw.diskGb)} <em>${d.disk_percent == null ? '—' : Number(d.disk_percent).toFixed(0) + '%'}</em></span>` : ''}
+    ${hw.gpu ? `<span class="hwb-item"><b>GPU</b> ${escapeHtml(hw.gpu)}</span>` : ''}
+    <span class="hwb-detail">查看硬件详情 ›</span>`;
+}
+
+function xShowHwDetail() {
+  const d = state.devices.find(x => x.id === xSelectedId);
+  if (!d) return;
+  const hw = hwInfo(d);
+  const rows = [
+    ['设备名称', d.name], ['设备 ID / 角色', `${d.id} · ${d.role}`],
+    ['操作系统', hw.osFull], ['CPU 型号', hw.cpu],
+    ['CPU 核心 / 线程', hw.cores || '—'], ['内存容量', hw.memGb || '—'],
+    ['磁盘容量', hw.diskGb || '—'], ['显卡 GPU', hw.gpu || '—'],
+    ['内网 IP', hw.ip || '—'], ['Agent 版本', (d.hardware && d.hardware.agent_version) || '—'],
+    ['CPU 实时占用', d.cpu == null ? '—' : Number(d.cpu).toFixed(1) + '%'],
+    ['内存实时占用', escapeHtml(memText(d))],
+    ['磁盘实时占用', d.disk_percent == null ? '—' : Number(d.disk_percent).toFixed(1) + '%'],
+    ['最近心跳', d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleString() : '从未上报'],
+  ];
+  document.getElementById('xHwTitle').textContent = `${d.name} · 硬件配置与实时状态`;
+  document.getElementById('xHwBody').innerHTML =
+    `<div class="hw-grid">${rows.map(([k, v]) => `<div><label>${escapeHtml(k)}</label><span>${v}</span></div>`).join('')}</div>
+     <div class="hw-live">${hwMeterHtml(d)}</div>`;
+  document.getElementById('xHwModal').hidden = false;
+}
+
 /* ---------- 视图 C：桌面预览墙 ---------- */
 function renderWall() {
   const grid = document.getElementById('wallGrid');
@@ -140,6 +241,7 @@ function renderWall() {
       <div class="wcard-body">
         <div class="wcard-head"><h3>${escapeHtml(d.name)}</h3><span class="badge ${bcls}">${btxt}</span></div>
         <div class="wmeta"><b>${d.id}</b> · ${d.os} · ${d.role}${d.task ? ' · 任务 '+escapeHtml(d.task) : ''}</div>
+        ${hwMeterHtml(d)}
         <div class="wactions">
           <button class="on" onclick="event.stopPropagation();power('${d.id}','on')">开机</button>
           <button class="off" onclick="event.stopPropagation();power('${d.id}','off')">关机</button>
@@ -164,8 +266,10 @@ function renderDeck() {
         <b>电源</b> ${d.power}　<b>角色</b> ${d.role}　<b>系统</b> ${d.os}<br>
         <b>心跳</b> ${hb}${d.task ? '　<b>任务</b> '+escapeHtml(d.task) : ''}
       </div>
-      ${d.cpu != null ? `<div class="meta">CPU ${d.cpu.toFixed(0)}%</div><div class="bar"><i style="width:${d.cpu}%"></i></div>` : ''}
-      ${d.mem != null ? `<div class="meta">内存 ${d.mem.toFixed(0)}%</div><div class="bar"><i style="width:${d.mem}%"></i></div>` : ''}
+      <div class="meta" style="font-size:11px;opacity:.85">${escapeHtml(hwInfo(d).cpu)} ${hwInfo(d).cores ? '· ' + escapeHtml(hwInfo(d).cores) : ''}${hwInfo(d).memGb ? ' · ' + escapeHtml(hwInfo(d).memGb) : ''}${hwInfo(d).gpu ? ' · ' + escapeHtml(hwInfo(d).gpu) : ''}</div>
+      <div class="meta">CPU ${d.cpu == null ? '—' : Number(d.cpu).toFixed(0) + '%'}</div><div class="bar"><i style="width:${d.cpu ?? 0}%;background:${meterColor(d.cpu)}"></i></div>
+      <div class="meta">内存 ${escapeHtml(memText(d))}</div><div class="bar"><i style="width:${d.mem ?? 0}%;background:${meterColor(d.mem)}"></i></div>
+      ${d.disk_percent != null ? `<div class="meta">磁盘 ${Number(d.disk_percent).toFixed(0)}%</div><div class="bar"><i style="width:${d.disk_percent}%;background:${meterColor(d.disk_percent)}"></i></div>` : ''}
       ${d.note ? `<div class="note">${escapeHtml(d.note)}</div>` : ''}
       <div class="actions">
         <button class="on" onclick="power('${d.id}','on')">开机</button>
@@ -436,24 +540,76 @@ async function checkVersion() {
   } catch (e) { /* 离线时静默 */ }
 }
 
+function closeUpdateOverlay() {
+  const ov = document.getElementById('updOverlay');
+  if (ov) ov.hidden = true;
+  const box = document.getElementById('updProgress');
+  if (box) box.hidden = true;
+}
+
 async function startUpdate() {
   const banner = document.getElementById('updBanner');
   const box = document.getElementById('updProgress');
+  const ov = document.getElementById('updOverlay');
   banner.hidden = true; box.hidden = false;
-  try { await fetch(`/api/update${P()}`, { method: 'POST' }); } catch (e) {
-    document.getElementById('updText').textContent = '更新请求失败';
+  if (ov) { ov.hidden = false; updateProgressUi(0, '正在连接更新服务…'); }
+  const ver = document.getElementById('updVer');
+  const cver = document.getElementById('updCardVer');
+  if (cver && ver) cver.textContent = (document.getElementById('verBadge')?.textContent || '') + ' → ' + ver.textContent;
+  const btn = document.getElementById('updCardBtn');
+  if (btn) btn.hidden = true;
+  try {
+    const r = await fetch(`/api/update${P()}`, { method: 'POST' });
+    if (!r.ok) {
+      updateProgressUi(0, '更新请求被拒绝（HTTP ' + r.status + '），请检查访问口令');
+      showUpdateClose();
+    }
+  } catch (e) {
+    updateProgressUi(0, '更新请求失败：' + e);
+    showUpdateClose();
   }
 }
 
-function onUpdateEvent(d) {
+function showUpdateClose() {
+  const btn = document.getElementById('updCardBtn');
+  if (btn) btn.hidden = false;
+}
+
+function updateProgressUi(percent, message) {
+  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
   const fill = document.getElementById('updFill');
   const text = document.getElementById('updText');
-  if (fill) fill.style.width = d.percent + '%';
-  if (text) text.textContent = d.message + ' ' + d.percent + '%';
+  const big = document.getElementById('updPct');
+  const track = document.getElementById('updTrackFill');
+  const msg = document.getElementById('updCardMsg');
+  if (fill) fill.style.width = pct + '%';
+  if (track) track.style.width = pct + '%';
+  if (big) big.textContent = pct + '%';
+  if (text) text.textContent = pct + '%';
+  if (msg) msg.textContent = message || '';
+}
+
+function onUpdateEvent(d) {
+  const ov = document.getElementById('updOverlay');
+  if (ov) ov.hidden = false;
+  const box = document.getElementById('updProgress');
+  if (box) box.hidden = false;
+  updateProgressUi(d.percent, d.message);
   if (d.status === 'done') {
+    const title = document.getElementById('updCardTitle');
+    if (title) title.textContent = '更新完成';
+    const spin = document.querySelector('.upd-spin');
+    if (spin) spin.textContent = '✓';
+    updateProgressUi(100, '已应用新版本，正在刷新应用…');
+    // 服务端 execv 原地重启后端；网页/APK/Electron 前端统一刷新生效
+    sessionStorage.removeItem('zk_updating');
     setTimeout(() => { location.reload(); }, 1500);
   } else if (d.status === 'failed') {
-    setTimeout(() => { document.getElementById('updProgress').hidden = true; }, 3000);
+    const title = document.getElementById('updCardTitle');
+    if (title) title.textContent = '更新未完成';
+    const spin = document.querySelector('.upd-spin');
+    if (spin) spin.textContent = '⚠';
+    showUpdateClose();
   }
 }
 
@@ -560,7 +716,15 @@ function xSelectDev(id) {
 
 function xScreenHtml(d, big) {
   const sep = u => (u && u.includes('?') ? '&' : '?');
-  const tag = `<span class="screen-tag">${d && (d.agent === 'online' || d.power === 'on') ? 'LIVE · 点击画面直接操作' : 'OFFLINE · 可下发开机/操作任务'}</span>`;
+  const tag = `<span class="screen-tag">${d && (d.agent === 'online' || d.power === 'on') ? 'ONLINE · 点击画面直接操作' : 'OFFLINE · 可下发开机/操作任务'}</span>`;
+  // 优先级 1：设备端 Agent 上报的真实桌面画面（零配置）
+  if (d && (d.live || d.frame)) {
+    const q = password ? `?password=${encodeURIComponent(password)}` : '';
+    const src = d.frame || `/api/remote/frame/${encodeURIComponent(d.id)}${q}${sep(q)}_=${snapshotTick}`;
+    return `<img class="live-frame" id="xLiveImg" src="${escapeAttr(src)}" alt="实时桌面">
+      <span class="live-badge">LIVE 真画面 · 点击直接操作</span>`;
+  }
+  // 优先级 2：用户手动接入的 CrossDesk Web / noVNC 流
   if (d && d.control_url) {
     return `<iframe src="${escapeAttr(d.control_url)}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>${tag}`;
   }
@@ -569,21 +733,66 @@ function xScreenHtml(d, big) {
   }
   const name = d ? escapeHtml(d.name) : '未选择设备';
   return `<div class="screen-ph"><b>${name} · 实时桌面</b>
-    尚未配置 control_url / snapshot_url。<br>
-    点击画面可直接下发远程操作任务；到「⚙ 设置 → 远程桌面画面」填 CrossDesk Web / noVNC 地址即可启用实时流与原生键鼠穿透。</div>${tag}`;
+    在目标电脑运行下方一键脚本，即可自动上报真画面并支持键鼠直控，无需填写任何地址。</div>${tag}`;
+}
+
+function xScreenMode(d) {
+  if (d && (d.live || d.frame)) return 'live';
+  if (d && d.control_url) return 'iframe';
+  if (d && d.snapshot_url) return 'img';
+  return 'ph';
+}
+
+function xRenderDeployStrip(d) {
+  const strip = document.getElementById('xDeployStrip');
+  if (!strip) return;
+  if (!d || xScreenMode(d) === 'live' || xScreenMode(d) === 'iframe') { strip.hidden = true; return; }
+  strip.hidden = false;
+  document.getElementById('xDeployMsg').textContent =
+    `${d.name} 尚未接入真画面 Agent：在目标电脑运行一键脚本即可（自动配好中控地址与设备 ID）`;
+  document.getElementById('xDeployBtns').innerHTML =
+    `<a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.bat${P()}">⬇ Win 一键脚本</a>
+     <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.sh${P()}">⬇ Linux 一键脚本</a>`;
 }
 
 function xRenderRemote() {
   if (!xSelectedId && state.devices.length) { xSelectedId = state.devices[0].id; renderWall(); }
   const d = state.devices.find(x => x.id === xSelectedId);
+  const mode = xScreenMode(d);
+  const key = (d ? d.id : '') + '|' + mode;
   const title = document.getElementById('xRmtTitle');
   const screen = document.getElementById('xRmtScreen');
   const fsTitle = document.getElementById('xFsTitle');
-  const fsScreen = document.getElementById('xFsScreen');
+  const fsScreen = document.getElementById('xRmtFs');
   if (title) title.textContent = d ? `🖥 ${d.name} · ${d.os} · 实时桌面（点击直接操作）` : '🖥 选中一台设备，显示实时桌面';
-  if (screen) screen.innerHTML = xScreenHtml(d, false);
+  if (screen && screen.dataset.key !== key) {
+    screen.dataset.key = key;
+    screen.innerHTML = xScreenHtml(d, false);
+  } else if (screen && mode === 'live') {
+    const img = document.getElementById('xLiveImg');
+    if (img && d.frame && img.src !== d.frame) img.src = d.frame;
+  }
+  xRenderDeployStrip(d);
+  const hwbar = document.getElementById('xHwBar');
+  if (hwbar) hwbar.innerHTML = d ? xHwBarHtml(d) : '';
   if (fsTitle) fsTitle.textContent = d ? d.name : '—';
-  if (fsScreen && !document.getElementById('xRmtFs').hidden) fsScreen.innerHTML = xScreenHtml(d, true);
+  if (fsScreen && !fsScreen.hidden) {
+    const inner = document.getElementById('xFsScreen');
+    if (inner && inner.dataset.key !== key) {
+      inner.dataset.key = key;
+      inner.innerHTML = xScreenHtml(d, true);
+    } else if (inner && mode === 'live') {
+      const img = inner.querySelector('#xLiveImg');
+      if (img && d.frame && img.src !== d.frame) img.src = d.frame;
+    }
+  }
+}
+
+function xSendInput(d, type, extra) {
+  return fetch(`/api/remote/input${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ device_id: d.id, type, ...extra }),
+  });
 }
 
 function xScreenClick(ev, fromFs) {
@@ -598,11 +807,44 @@ function xScreenClick(ev, fromFs) {
   el.appendChild(cur);
   setTimeout(() => cur.remove(), 1200);
   if (d.control_url) return;   // 流模式：点击已由 iframe 直接穿透
-  fetch(`/api/remote/input${P()}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ device_id: d.id, type: 'click', x, y, button: 'left' }),
-  }).then(r => r.json()).then(() => xToast(`已向 ${d.name} 下发远程点击 (${x},${y})`)).catch(() => {});
+  const payload = {
+    x, y, vw: Math.max(1, r.width), vh: Math.max(1, r.height),
+    rx: x / Math.max(1, r.width), ry: y / Math.max(1, r.height),
+    button: 'left',
+  };
+  xSendInput(d, 'click', payload)
+    .then(() => xToast(`已直控 ${d.name} · 点击 (${x},${y})`)).catch(() => {});
 }
+
+// 真画面：鼠标移动与滚轮实时穿透（仅 Agent 真画面模式）
+document.addEventListener('mousemove', ev => {
+  const d = state.devices.find(x => x.id === xSelectedId);
+  if (!d || xScreenMode(d) !== 'live') return;
+  const fs = document.getElementById('xRmtFs');
+  const el = !fs.hidden ? document.getElementById('xFsScreen') : document.getElementById('xRmtScreen');
+  if (!el || !el.contains(ev.target)) return;
+  const r = el.getBoundingClientRect();
+  xSendInput(d, 'move', { x: Math.round(ev.clientX - r.left), y: Math.round(ev.clientY - r.top),
+    vw: r.width, vh: r.height, rx: (ev.clientX - r.left) / r.width, ry: (ev.clientY - r.top) / r.height });
+});
+document.addEventListener('wheel', ev => {
+  const d = state.devices.find(x => x.id === xSelectedId);
+  if (!d || xScreenMode(d) !== 'live') return;
+  const el = document.getElementById('xRmtScreen');
+  if (!el || !el.contains(ev.target)) return;
+  const r = el.getBoundingClientRect();
+  xSendInput(d, 'scroll', { delta: ev.deltaY > 0 ? -1 : 1,
+    rx: (ev.clientX - r.left) / r.width, ry: (ev.clientY - r.top) / r.height });
+}, { passive: true });
+document.addEventListener('keydown', ev => {
+  const fs = document.getElementById('xRmtFs');
+  if (fs.hidden) return;
+  const d = state.devices.find(x => x.id === xSelectedId);
+  if (!d || xScreenMode(d) !== 'live') return;
+  if (ev.key.length === 1 || ['Enter', 'Backspace', 'Tab', 'Escape'].includes(ev.key)) {
+    xSendInput(d, 'key', { key: ev.key });
+  }
+});
 
 function xRemoteFull(on) {
   const box = document.getElementById('xRmtFs');
@@ -719,6 +961,15 @@ function xNewChat() {
 }
 
 /* ---------- 扩展数据加载与设置中心分页 ---------- */
+function applyLiveFlags() {
+  const live = (xExt && xExt.remote && xExt.remote.live) || {};
+  const now = Date.now() / 1000;
+  state.devices.forEach(d => {
+    if (live[d.id] && now - live[d.id].ts < 12) d.live = true;
+    else if (d.live && (!d.frame_ts || now - d.frame_ts > 15)) d.live = false;
+  });
+}
+
 async function loadExt() {
   try {
     const r = await fetch(`/api/console/ext${P()}`);
@@ -733,7 +984,10 @@ async function loadExt() {
       if (pb) pb.textContent = xPermissionLabel[xPermission] || '🛡 先确认 ▾';
     }
     if (!xSelectedId && state.devices.length) xSelectedId = state.devices[0].id;
+    applyLiveFlags();
     renderExtSections();
+    loadAppearance();
+    renderDiag();
   } catch (e) { /* 离线静默 */ }
 }
 
@@ -779,7 +1033,23 @@ function renderExtSections() {
     <div class="pdesc">${escapeHtml(s.desc)} <span class="mono">(${escapeHtml(s.key)})</span></div>
   </div>`).join('');
 
-  // 远程画面配置
+  // 零配置真画面：一键部署 Agent 脚本与实时状态
+  const ad = document.getElementById('agentDeployList');
+  if (ad) ad.innerHTML = state.devices.map(d => {
+    const live = !!(ext.remote && ext.remote.live && ext.remote.live[d.id]) || !!(d.live || d.frame);
+    return `<div class="deploy-card">
+      <div><span class="pname">🖥 ${escapeHtml(d.name)}</span>
+        <span class="${live ? 'st-live' : 'st-wait'}">${live ? '● 真画面已连接' : '○ 等待 Agent'}</span>
+        <div class="pdesc">${escapeHtml(d.id)} · ${escapeHtml(d.os)} · 下载后双击运行，自动连回本中控台</div></div>
+      <div class="deploy-btns">
+        <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.bat${P()}">⬇ Win 一键脚本</a>
+        <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.sh${P()}">⬇ Linux 一键脚本</a>
+        <button onclick="xSelectDev('${escapeAttr(d.id)}');closeSettings()">查看实时桌面</button>
+      </div>
+    </div>`;
+  }).join('') || '<p class="cfg-tip">还没有设备。</p>';
+
+  // 高级：手动接入已有远控流
   const rc = document.getElementById('remoteCfgList');
   if (rc) rc.innerHTML = state.devices.map(d => {
     const cur = (ext.remote && ext.remote.devices && ext.remote.devices[d.id]) || {};
@@ -880,4 +1150,305 @@ async function saveSettings() {
   } catch (e) { msg.textContent = '保存失败：' + e; }
 }
 
-document.querySelectorAll('#setNav .snav-i').forEach(b => b.addEventListener('click', () => switchSetPage(b.dataset.page)));
+/* ===================================================================
+   V0.1.0：方案 C 设置中心（树形目录 + 全局搜索 + 实时预览 + 诊断）
+           + 外观三主题 + 云服务器三种连接方式
+   =================================================================== */
+const SET_GROUPS = [
+  { g: '常规与外观', items: [['appearance', '外观与主题'], ['qr', '手机遥控 · 扫码连接'], ['voice', '语音入口']] },
+  { g: '设备与远控', items: [['devices', '设备与开机卡 token'], ['cross', 'CrossDesk 远控'], ['remote', '实时桌面 · 真画面 Agent'], ['cloud', '云服务器连接']] },
+  { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['perms', '权限与审批策略']] },
+  { g: '扩展市场', items: [['market', '插件市场'], ['skills', 'Skill 市场']] },
+  { g: '系统与安全', items: [['security', '访问口令与安全'], ['network', '网络与 Tailscale'], ['about', '在线更新 · 备份诊断']] },
+];
+const SET_LABELS = Object.fromEntries(SET_GROUPS.flatMap(g => g.items));
+const setCollapsed = {};
+let setPage = 'appearance';
+let cloudData = { links: [], active_id: null, tailscale: {} };
+
+function buildSetNav() {
+  const nav = document.getElementById('setNav');
+  if (!nav) return;
+  nav.innerHTML = SET_GROUPS.map((g, gi) => {
+    const closed = setCollapsed[g.g];
+    return `<div class="cg-h" onclick="toggleSetGroup('${escapeAttr(g.g)}')"><span>${escapeHtml(g.g)}</span><span>${closed ? '▸' : '▾'}</span></div>
+      ${closed ? '' : g.items.map(([pg, label]) => `<div class="cn-i ${pg === setPage ? 'on' : ''}" data-page="${pg}" onclick="switchSetPage('${pg}')">${escapeHtml(label)}</div>`).join('')}`;
+  }).join('');
+}
+function toggleSetGroup(g) { setCollapsed[g] = !setCollapsed[g]; buildSetNav(); }
+function filterSetNav() {
+  const q = (document.getElementById('setSearch')?.value || '').trim().toLowerCase();
+  const nav = document.getElementById('setNav');
+  if (!nav || !q) { buildSetNav(); return; }
+  const hits = SET_GROUPS.flatMap(g => g.items).filter(([, l]) => l.toLowerCase().includes(q));
+  nav.innerHTML = hits.length
+    ? `<div class="cg-h"><span>搜索结果（${hits.length}）</span></div>` +
+      hits.map(([pg, label]) => `<div class="cn-i ${pg === setPage ? 'on' : ''}" data-page="${pg}" onclick="switchSetPage('${pg}')">${escapeHtml(label)}</div>`).join('')
+    : '<div class="cg-h"><span>无匹配设置项</span></div>';
+}
+function switchSetPage(pg) {
+  setPage = pg || 'appearance';
+  document.querySelectorAll('#setNav .cn-i').forEach(b => b.classList.toggle('on', b.dataset.page === setPage));
+  document.querySelectorAll('.c-main .cfg-sec').forEach(s => s.classList.toggle('show', s.dataset.pg === setPage));
+  const crumb = document.getElementById('setCrumb');
+  if (crumb) {
+    const grp = SET_GROUPS.find(g => g.items.some(([k]) => k === setPage));
+    crumb.textContent = `${grp ? grp.g : '设置'} / ${SET_LABELS[setPage] || setPage}`;
+  }
+  if (setPage === 'cloud') loadCloudLinks();
+  if (setPage === 'about') renderDiag();
+}
+
+/* ---------- 外观主题（浅色 / 深色 / 原生雾蓝） ---------- */
+function applyTheme(theme, persist = true) {
+  const t = ['light', 'dark', 'mist'].includes(theme) ? theme : 'mist';
+  document.documentElement.setAttribute('data-theme', t);
+  document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('on', c.dataset.theme === t));
+  if (persist) {
+    fetch(`/api/console/ext${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: t }),
+    });
+  }
+}
+function applyUiPrefs(cfg) {
+  const fs = Math.max(12, Math.min(18, Number(cfg.font_size) || 14));
+  document.documentElement.style.setProperty('--base-fs', fs + 'px');
+  document.documentElement.setAttribute('data-density', cfg.density || 'normal');
+  const badge = document.getElementById('verBadge');
+  if (badge) badge.style.display = cfg.show_update_badge === false ? 'none' : '';
+}
+function loadAppearance() {
+  const cfg = (xExt && xExt.config) || {};
+  applyTheme(cfg.theme || 'mist', false);
+  applyUiPrefs(cfg);
+  const set = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = v; };
+  const chk = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined) e.checked = !!v; };
+  set('cfgDensity', cfg.density || 'normal'); set('cfgFontSize', String(cfg.font_size || 14));
+  set('cfgRightW', cfg.right_pane_width || 460);
+  chk('cfgVerBadge', cfg.show_update_badge !== false); chk('cfgAnim', cfg.animations !== false);
+  if (cfg.permission_mode) {
+    const p2 = document.getElementById('cfgPerm2'); if (p2) p2.value = cfg.permission_mode;
+    const p1 = document.getElementById('cfgPerm'); if (p1) p1.value = cfg.permission_mode;
+    const pb = document.getElementById('xPermBtn'); if (pb) pb.textContent = xPermissionLabel[cfg.permission_mode] || '🛡 先确认 ▾';
+  }
+  xLoadPaneWidth();
+}
+function saveAppearance() {
+  const cfg = {
+    theme: document.documentElement.getAttribute('data-theme') || 'mist',
+    density: document.getElementById('cfgDensity')?.value || 'normal',
+    font_size: Number(document.getElementById('cfgFontSize')?.value || 14),
+    right_pane_width: Number(document.getElementById('cfgRightW')?.value || 460),
+    show_update_badge: document.getElementById('cfgVerBadge')?.checked !== false,
+    animations: document.getElementById('cfgAnim')?.checked !== false,
+    permission_mode: document.getElementById('cfgPerm2')?.value || 'confirm',
+  };
+  applyUiPrefs(cfg);
+  return cfg;
+}
+
+/* ---------- 诊断与备份 ---------- */
+function renderDiag() {
+  const d = xExt && xExt.diag;
+  if (!d) return;
+  const lines = d.checks.map(c => `<div class="${c.ok ? '' : 'warn'}">${c.ok ? '✓' : '⚠'} ${escapeHtml(c.name)}：${escapeHtml(c.msg)}</div>`).join('');
+  const box = document.getElementById('diagBox'); if (box) box.innerHTML = lines;
+  const panel = document.getElementById('diagPanel'); if (panel) panel.innerHTML = lines;
+  const net = document.getElementById('netInfo');
+  if (net) net.textContent = `${d.devices} 台设备 · ${d.agents_online} 台 Agent 在线 · ${d.live_frames} 路真画面 · ${d.cloud_online}/${d.cloud_links} 条云连接在线`;
+}
+async function exportConfig() {
+  const r = await fetch(`/api/console/backup${P()}`);
+  if (!r.ok) { xToast('导出失败：' + r.status); return; }
+  const d = await r.json();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+  a.download = `zhongkongtai-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click(); URL.revokeObjectURL(a.href);
+  xToast('配置备份已导出（不含密钥）');
+}
+async function importConfig(input) {
+  const f = input.files?.[0]; if (!f) return;
+  try {
+    const cfg = JSON.parse(await f.text());
+    const r = await fetch(`/api/console/backup${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
+    });
+    xToast(r.ok ? '✓ 配置已恢复（密钥需单独填写）' : '导入失败：' + r.status);
+    loadExt();
+  } catch (e) { xToast('导入失败：文件格式错误'); }
+  input.value = '';
+}
+
+/* ---------- 云服务器连接：直连 / Tailscale / 反向中继 ---------- */
+function cloudUrl(l) {
+  const scheme = l.scheme || 'https';
+  let host = (l.host || '').trim();
+  const port = (l.port || '').trim();
+  if (host.includes(':') && !host.startsWith('[')) host = `[${host}]`;
+  if (port && !host.split(']').pop().includes(':')) host += ':' + port;
+  return `${scheme}://${host}`;
+}
+function onCloudMode() {
+  const m = document.getElementById('clMode')?.value;
+  const hr = document.getElementById('clHostRow'); const pr = document.getElementById('clPortRow');
+  if (hr) hr.style.display = m === 'relay' ? 'none' : '';
+  if (pr) pr.style.display = m === 'relay' ? 'none' : '';
+}
+async function loadCloudLinks() {
+  try {
+    const r = await fetch(`/api/cloud/links${P()}`);
+    if (!r.ok) return;
+    cloudData = await r.json();
+    renderCloudLinks();
+  } catch (e) { /* 静默 */ }
+}
+function renderCloudLinks() {
+  const box = document.getElementById('cloudLinkList');
+  const ts = cloudData.tailscale || {};
+  const tsBox = document.getElementById('tailscaleBox');
+  if (tsBox) tsBox.textContent = ts.available
+    ? `Tailscale CLI 可用${ts.self ? ' · 本机 ' + ts.self : ''} · 发现 ${(ts.peers || []).length} 个节点${(ts.peers || []).length ? '：' + ts.peers.map(p => p.name + (p.online ? '(在线)' : '(离线)')).join('、') : ''}`
+    : '未检测到本机 Tailscale CLI；仍可直接填云端 100.x.x.x / MagicDNS 使用加密专线。';
+  if (box) {
+    box.innerHTML = (cloudData.links || []).map(l => {
+      const on = l.status === 'online';
+      return `<div class="cloud-link-row">
+        <span class="cl-nm">${escapeHtml(l.name)}</span>
+        <span class="st ${on ? 'st-yes' : 'st-no'}">${on ? '● 在线' : '○ 离线'}</span>
+        <span class="cl-meta">${escapeHtml(l.mode_name)} · ${escapeHtml(l.mode === 'relay' ? 'relay:' + (l.relay_id || l.id) : cloudUrl(l))}${l.latency_ms != null ? ' · ' + l.latency_ms + 'ms' : ''}${l.error ? '<br><span style="color:var(--amber)">' + escapeHtml(l.error) + '</span>' : ''}</span>
+        <span class="cl-actions">
+          <button class="mini" onclick="testCloudLink('${escapeAttr(l.id)}')">测试连接</button>
+          <button class="mini" onclick="activateCloud('${escapeAttr(l.id)}')">${cloudData.active_id === l.id ? '✓ 当前连接' : '设为当前'}</button>
+          ${l.mode === 'relay' ? `<button class="mini" onclick="showRelayCmd('${escapeAttr(l.id)}')">中继命令</button>` : ''}
+          <button class="mini" onclick="deleteCloudLink('${escapeAttr(l.id)}')">删除</button>
+        </span>
+      </div>`;
+    }).join('') || '<p class="cfg-tip">还没有配置云服务器连接。选择上方三种方式之一添加，后台自动探活与重连。</p>';
+  }
+  renderCloudIndicator();
+}
+function renderCloudIndicator() {
+  const el = document.getElementById('cloudInd');
+  if (!el) return;
+  const l = (cloudData.links || []).find(x => x.id === cloudData.active_id);
+  const base = apiBase();
+  if (!l && !base) { el.hidden = true; return; }
+  el.hidden = false;
+  el.className = 'cloud-ind ' + (l && l.status !== 'online' ? 'off' : '');
+  el.innerHTML = `<span class="dot"></span>${escapeHtml(l ? l.name : '已连接云端')} · ${base ? '已切换' : '本机'}`;
+}
+async function saveCloudLink() {
+  const body = {
+    name: document.getElementById('clName')?.value,
+    mode: document.getElementById('clMode')?.value || 'direct',
+    host: document.getElementById('clHost')?.value,
+    port: document.getElementById('clPort')?.value || '443',
+    scheme: document.getElementById('clScheme')?.value || 'https',
+    token: document.getElementById('clToken')?.value,
+    auto_reconnect: document.getElementById('clAuto')?.checked !== false,
+  };
+  const r = await fetch(`/api/cloud/links${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const d = await r.json();
+  if (r.ok) {
+    document.getElementById('clToken').value = '';
+    xToast(`✓ 云连接已保存并探测：${d.link.status === 'online' ? '在线' : '待连接（自动重连中）'}`);
+    loadCloudLinks(); renderDiag();
+  } else xToast('保存失败：' + (d.detail || r.status));
+}
+async function testCloudLink(id) {
+  xToast('正在探测云端连通性…');
+  const r = await fetch(`/api/cloud/links/${encodeURIComponent(id)}/test${P()}`, { method: 'POST' });
+  const d = await r.json();
+  xToast(d.online ? `✓ 连接正常 · ${d.latency_ms ?? 0}ms` : `连接失败：${d.message || '请检查地址/口令'}`);
+  loadCloudLinks();
+}
+async function activateCloud(id) {
+  const r = await fetch(`/api/cloud/links/${encodeURIComponent(id)}/activate${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+  });
+  if (!r.ok) { xToast('切换失败'); return; }
+  const l = (cloudData.links || []).find(x => x.id === id);
+  if (!l) {
+    localStorage.removeItem(CLOUD_BASE_KEY); localStorage.removeItem(CLOUD_PASS_KEY);
+    xToast('已回到本机中控台'); connect();
+  } else if (l.mode === 'relay') {
+    xToast('反向中继由云端主动连入，本机保持当前入口；请点「中继命令」在云端运行代理');
+  } else {
+    localStorage.setItem(CLOUD_BASE_KEY, cloudUrl(l));
+    localStorage.setItem(CLOUD_PASS_KEY, currentPassword() || '');
+    xToast(`✓ 已切换到云服务器：${l.name}`);
+    connect(); checkVersion();
+  }
+  loadCloudLinks();
+}
+async function deleteCloudLink(id) {
+  if (!confirm('确认删除这条云服务器连接？')) return;
+  await fetch(`/api/cloud/links/${encodeURIComponent(id)}${P()}`, { method: 'DELETE' });
+  if (cloudData.active_id === id) { localStorage.removeItem(CLOUD_BASE_KEY); localStorage.removeItem(CLOUD_PASS_KEY); }
+  xToast('已删除'); loadCloudLinks();
+}
+async function showRelayCmd(id) {
+  const r = await fetch(`/api/cloud/relay-script/${encodeURIComponent(id)}${P()}`);
+  const d = await r.json();
+  if (d.ok) {
+    copyText(d.command);
+    alert('云端反向中继启动命令（已复制）：\n\n' + d.command + '\n\n' + d.hint);
+  }
+}
+
+/* ---------- 覆盖设置中心打开/保存，原字段一项不减 ---------- */
+async function openSettings(pg) {
+  document.getElementById('settingsMask').classList.add('open');
+  document.getElementById('saveMsg').textContent = '';
+  try {
+    const r = await fetch(`/api/config${P()}`);
+    if (r.status === 401) { document.getElementById('saveMsg').textContent = '口令错误，请重新输入'; if (!password) setPassword(); return; }
+    cfgCache = await r.json();
+    renderSettings();
+    loadQr();
+  } catch (e) { document.getElementById('saveMsg').textContent = '配置加载失败：' + e; }
+  buildSetNav();
+  switchSetPage(pg || 'appearance');
+  loadExt().then(() => { loadAppearance(); renderDiag(); });
+  loadCloudLinks();
+}
+
+async function saveSettings() {
+  const ui = saveAppearance();
+  const pwd = document.getElementById('cfgPassword')?.value || '';
+  const key = document.getElementById('cfgDshKey')?.value || '';
+  const model = document.getElementById('cfgDshModel')?.value || '';
+  const tokens = {};
+  document.querySelectorAll('[data-token]').forEach(el => { if (el.value.trim()) tokens[el.dataset.token] = el.value.trim(); });
+  const extPayload = {
+    ...ui,
+    current_model: (xExt && xExt.config && xExt.config.current_model) || model || '',
+    permission_mode: ui.permission_mode,
+  };
+  const pkeyEl = document.querySelector('[data-pkey]');
+  if (pkeyEl && pkeyEl.value.trim()) {
+    extPayload.provider = { key: pkeyEl.dataset.pkey, api_key: pkeyEl.value.trim(),
+      base_url: (document.querySelector(`[data-purl="${CSS.escape ? CSS.escape(pkeyEl.dataset.pkey) : pkeyEl.dataset.pkey}"]`) || {}).value || '' };
+  }
+  const payload = {
+    password: pwd, power_tokens: tokens,
+    dsh: { enabled: document.getElementById('cfgDshOn')?.checked || false, api_key: key, model: model },
+    ...extPayload,
+  };
+  const msg = document.getElementById('saveMsg');
+  msg.textContent = '保存中…';
+  try {
+    const r = await fetch(`/api/config${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (r.status === 401) { msg.textContent = '口令错误'; return; }
+    if (!r.ok) { msg.textContent = '保存失败：HTTP ' + r.status; return; }
+    const r2 = await fetch(`/api/console/ext${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extPayload) });
+    msg.textContent = r2.ok ? '✓ 已保存，设置立即生效' : '✓ 基础设置已保存';
+    if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
+    cfgCache = await (await fetch(`/api/config${P()}`)).json();
+    renderSettings(); loadExt();
+  } catch (e) { msg.textContent = '保存失败：' + e; }
+}
