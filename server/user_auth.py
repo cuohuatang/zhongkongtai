@@ -18,7 +18,7 @@ import threading
 from typing import Any
 
 TOKEN_TTL_MS = 30 * 24 * 3600 * 1000  # 30 天（一次登录，长期免登录）
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+DATA_DIR = os.environ.get("ZK_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 USERS_FILE = os.path.join(DATA_DIR, "users.json")
 
 _lock = threading.Lock()

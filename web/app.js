@@ -67,14 +67,25 @@ function authTab(m) {
   show('agLinkPwd', m !== 'forgot');
   show('agLinkBack', m === 'forgot');
   const tl = document.getElementById('agTabLogin'), tr = document.getElementById('agTabReg');
-  if (tl) tl.style.background = m === 'login' ? 'var(--panel2,#1a2440)' : 'transparent';
-  if (tr) tr.style.background = m === 'reg' ? 'var(--panel2,#1a2440)' : 'transparent';
+  if (tl) tl.classList.toggle('on', m === 'login');
+  if (tr) tr.classList.toggle('on', m === 'reg');
   const sub = document.querySelector('#authGate [data-sub]');
   if (sub) sub.textContent = m === 'reg' ? '邮箱验证码激活后即可管理你的设备舰队'
                           : m === 'forgot' ? '输入绑定邮箱与验证码即可重置密码'
                           : '登录后管理你的设备舰队与 BOT 团队';
   document.getElementById('agGo').textContent = m === 'login' ? '登 录' : m === 'forgot' ? '重置密码' : '注 册';
-  document.getElementById('agErr').textContent = '';
+  const err = document.getElementById('agErr');
+  err.textContent = ''; err.className = 'ag-err';
+}
+const EYE_ON = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.7A10.7 10.7 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a16 16 0 0 1-3.2 4"/><path d="M6.2 6.9A16.4 16.4 0 0 0 2 12s3.6 6.5 10 6.5c1.3 0 2.5-.3 3.6-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+document.querySelectorAll('#authGate .ag-eye').forEach(b => { b.innerHTML = EYE_ON; b.title = '显示密码'; });
+function authEye(id, btn) {
+  const inp = document.getElementById(id);
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  btn.innerHTML = show ? EYE_OFF : EYE_ON;
+  btn.title = show ? '隐藏密码' : '显示密码';
 }
 function authGo() { authMode === 'forgot' ? authForgotSubmit() : authSubmit(); }
 var agTimer = null;
@@ -88,11 +99,10 @@ async function authSendCode() {
     const purpose = authMode === 'forgot' ? 'reset' : 'register';
     const r = await fetch('/api/auth/send-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, purpose }) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { err.textContent = d.detail || '发送失败'; btn.disabled = false; btn.textContent = '发送验证码'; return; }
-    err.textContent = '';
-    err.style.color = 'var(--green,#3fb950)';
+    if (!r.ok) { err.className = 'ag-err'; err.textContent = d.detail || '发送失败'; btn.disabled = false; btn.textContent = '发送验证码'; return; }
+    err.className = 'ag-err ok';
     err.textContent = `验证码已发送至 ${email}（10 分钟内有效，注意查收垃圾邮件）`;
-    setTimeout(() => { err.textContent = ''; err.style.color = ''; }, 5000);
+    setTimeout(() => { err.textContent = ''; err.className = 'ag-err'; }, 6000);
   } catch (e) { err.textContent = '网络错误：' + e; btn.disabled = false; btn.textContent = '发送验证码'; return; }
   let left = 60;
   btn.textContent = `${left}s 后重发`;
@@ -118,7 +128,11 @@ async function authSubmit() {
   try {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { err.textContent = d.detail || '失败，请重试'; return; }
+    if (!r.ok) {
+      err.className = 'ag-err';
+      err.textContent = (d.detail || '失败，请重试') + (authMode === 'login' ? '（注意浏览器是否自动填了旧账号，可用绑定邮箱找回密码）' : '');
+      return;
+    }
     authToken = d.token; me = d.user;
     sessionStorage.setItem('zk_token', authToken);
     sessionStorage.removeItem('zk_password');
@@ -138,10 +152,10 @@ async function authForgotSubmit() {
   try {
     const r = await fetch('/api/auth/reset-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code, new_password: np }) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { err.textContent = d.detail || '重置失败'; return; }
-    err.style.color = 'var(--green,#3fb950)';
+    if (!r.ok) { err.className = 'ag-err'; err.textContent = d.detail || '重置失败'; return; }
+    err.className = 'ag-err ok';
     err.textContent = '密码已重置，请用新密码登录';
-    setTimeout(() => { err.textContent = ''; err.style.color = ''; authTab('login'); }, 1200);
+    setTimeout(() => authTab('login'), 1200);
   } catch (e) { err.textContent = '网络错误：' + e; }
 }
 function authUsePwd() {
