@@ -141,9 +141,22 @@ def _bot_plugins() -> list[dict[str, Any]]:
     return out
 
 
+def _custom_plugins() -> list[dict[str, Any]]:
+    """读取用户自定义清单 config/plugins.custom.yaml（V0.1.5：修复导入后不显示）。"""
+    try:
+        import yaml
+        p = ROOT / "config" / "plugins.custom.yaml"
+        if not p.exists():
+            return []
+        items = yaml.safe_load(p.read_text(encoding="utf-8")) or []
+        return [i for i in items if isinstance(i, dict) and i.get("key")]
+    except Exception:
+        return []
+
+
 def catalog(extra: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """返回插件清单（内置 + 引擎 + BOT + 用户自定义）。"""
-    out = list(BUILTIN) + _engine_plugins() + _bot_plugins()
+    out = list(BUILTIN) + _engine_plugins() + _bot_plugins() + _custom_plugins()
     if isinstance(extra, list):
         out.extend(p for p in extra if isinstance(p, dict) and p.get("key"))
     return out
