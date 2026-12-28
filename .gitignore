@@ -47,3 +47,9 @@ third_party/dsh-Go/app/android/.gradle/
 third_party/dsh-Go/app/android/local.properties
 third_party/dsh-Go/app/android/app/build/
 
+
+# ===== DS-Bot 0.4.15 原生嫁接：依赖与运行时数据 =====
+third_party/DS-Bot-feicraft/app/node_modules/
+third_party/DS-Bot-feicraft/.ds-bot-runtime/
+data/dsbot-home/
+*.hprof

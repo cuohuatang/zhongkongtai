@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import bot_hub, cloud_links, computer_use, config_store, console_ext, dsh, fleet_state, model_hub, plugins, power, remote_native, updater, user_auth
+from . import bot_hub, cloud_links, computer_use, config_store, console_ext, dsh, dsbot_bridge, fleet_state, model_hub, plugins, power, remote_native, updater, user_auth
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -95,9 +95,13 @@ async def lifespan(app: FastAPI):
     cloud_links.start_monitor()
     task = asyncio.create_task(sweep_loop())
     watchdog = asyncio.create_task(bot_watchdog_loop())
+    dsbot_state = await dsbot_bridge.start()
+    if not dsbot_state.get("ok"):
+        print("[dsbot] native bridge not ready:", dsbot_state.get("error"), flush=True)
     yield
     task.cancel()
     watchdog.cancel()
+    await dsbot_bridge.stop()
 
 
 async def bot_watchdog_loop() -> None:
@@ -116,6 +120,16 @@ async def bot_watchdog_loop() -> None:
 app = FastAPI(title="章鱼中控台", version="0.1.6", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
+
+
+@app.middleware("http")
+async def no_stale_frontend(request: Request, call_next):
+    """前端外壳与静态资源协商缓存，避免发版后 Service Worker/浏览器沿用旧 app.js。"""
+    resp = await call_next(request)
+    p = request.url.path
+    if p in ("/", "/sw.js", "/manifest.webmanifest") or p.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 _cur_request: ContextVar = ContextVar("zk_current_request", default=None)
 
@@ -825,6 +839,7 @@ app.include_router(console_ext.router)
 app.include_router(cloud_links.router)
 app.include_router(model_hub.router)
 app.include_router(remote_native.router)
+app.include_router(dsbot_bridge.router)
 
 # ---------- 静态页面 / PWA ----------
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

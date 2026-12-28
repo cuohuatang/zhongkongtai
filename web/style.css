@@ -855,3 +855,105 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
   margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
 #authGate .ag-links a{font-size:11.5px;color:var(--fg3,#8b98b4);text-decoration:none}
 #authGate .ag-links a:hover{color:#8dbaff}
+
+/* ===== V0.1.7 后台设置增强：密钥输入防自动填充串号 · 模型管理 · 插件弹窗 ===== */
+.cfg-sec input[type="password"],
+.cfg-sec input[data-pkey],
+.cfg-sec input[autocomplete="new-password"]{
+  autocomplete:new-password;caret-color:var(--fg,#e8ecf5);
+}
+.cfg-sec input[type="password"]:-webkit-autofill,
+.cfg-sec input[type="password"]:-webkit-autofill:hover,
+.cfg-sec input[type="password"]:-webkit-autofill:focus,
+.cfg-sec input[data-pkey]:-webkit-autofill,
+.cfg-sec input[data-pkey]:-webkit-autofill:hover,
+.cfg-sec input[data-pkey]:-webkit-autofill:focus{
+  -webkit-text-fill-color:var(--fg,#e8ecf5);
+  -webkit-box-shadow:0 0 0 1000px var(--panel2,#121a2e) inset;
+  caret-color:var(--fg,#e8ecf5);transition:background-color 9999s ease-out 0s;
+}
+.mdl-filter{flex:1;min-width:150px;max-width:280px;background:var(--panel2);border:1px solid var(--blue-line);
+  color:var(--tx);border-radius:6px;padding:5px 9px;font-size:11px;font-family:inherit;outline:none}
+.mdl-filter:focus{border-color:var(--blue)}
+.prov-card .pname{cursor:pointer}
+.prov-card .model-chip{cursor:pointer}
+.prov-card .mdl-edit{cursor:pointer;border:0;background:transparent;color:var(--mut);font-size:10px;padding:2px 4px;border-radius:4px}
+.prov-card .mdl-edit:hover{background:var(--blue-soft);color:var(--tx)}
+.prov-card .prov-tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.prov-card .mdl-count{font-size:10px;color:var(--mut)}
+.zk-dlg{width:min(680px,94vw);max-height:88vh;display:flex;flex-direction:column}
+.zk-dlg .hw-dialog-body{overflow:auto;padding:16px 18px 20px;color:var(--fg,#e8ecf5);font-size:12.5px;line-height:1.6}
+.zk-dlg h4{margin:0 0 10px;font-size:13px;color:var(--fg,#e8ecf5)}
+.zk-dlg .zk-sub{color:var(--mut);font-size:11.5px;margin:-4px 0 12px}
+.zk-dlg label{display:block;font-size:11.5px;color:var(--fg2,#9aa7c2);margin:10px 0 5px}
+.zk-dlg input[type="text"],.zk-dlg input[type="password"],.zk-dlg select,.zk-dlg textarea{
+  width:100%;box-sizing:border-box;background:var(--panel2,#121a2e);border:1px solid var(--blue-line);
+  color:var(--fg,#e8ecf5);border-radius:8px;padding:8px 10px;font:12px inherit;outline:none}
+.zk-dlg input:focus,.zk-dlg select:focus,.zk-dlg textarea:focus{border-color:var(--blue)}
+.zk-dlg input:-webkit-autofill,.zk-dlg input:-webkit-autofill:hover,.zk-dlg input:-webkit-autofill:focus{
+  -webkit-text-fill-color:var(--fg,#e8ecf5);-webkit-box-shadow:0 0 0 1000px var(--panel2,#121a2e) inset;
+  caret-color:var(--fg,#e8ecf5);transition:background-color 9999s ease-out 0s}
+.zk-dlg .zk-row{display:flex;gap:8px;align-items:center}
+.zk-dlg .zk-row>*{flex:1}
+.zk-dlg .zk-row>.zk-fix{flex:none}
+.zk-dlg .zk-note{background:rgba(232,179,75,.09);border:1px solid rgba(232,179,75,.3);border-radius:8px;
+  padding:9px 11px;font-size:11.5px;color:var(--warn,#e8b34b);margin:12px 0}
+.zk-dlg .zk-msg{padding:8px 10px;border-radius:8px;font-size:11.5px;margin:10px 0;display:none}
+.zk-dlg .zk-msg.err{display:block;background:rgba(255,107,107,.12);border:1px solid rgba(255,107,107,.35);color:var(--err,#ff6b6b)}
+.zk-dlg .zk-msg.ok{display:block;background:rgba(62,207,142,.1);border:1px solid rgba(62,207,142,.32);color:var(--ok,#3ecf8e)}
+.zk-dlg .zk-msg.warn{display:block;background:rgba(232,179,75,.09);border:1px solid rgba(232,179,75,.3);color:var(--warn,#e8b34b)}
+.zk-dlg .zk-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.zk-dlg .zk-actions button{border:1px solid var(--blue-line);background:var(--blue-soft);color:var(--tx);
+  border-radius:8px;padding:8px 16px;font:600 12px inherit;cursor:pointer}
+.zk-dlg .zk-actions button.primary{background:var(--blue,#3f8cff);border-color:transparent;color:#fff}
+.zk-dlg .zk-actions button:disabled{opacity:.5;cursor:default}
+.zk-dlg .zk-preview{background:var(--panel2,#121a2e);border:1px solid var(--blue-line);border-radius:8px;
+  padding:10px 12px;margin-top:10px;font-size:11.5px}
+.zk-dlg .zk-preview .mono{word-break:break-all;color:#9fc0ff;font-size:11px}
+.zk-pick-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.zk-pick{display:flex;align-items:center;gap:8px;background:var(--panel2,#121a2e);border:1px solid var(--blue-line);
+  border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12px}
+.zk-pick:hover{border-color:var(--blue)}
+.zk-pick input{width:auto;margin:0}
+.zk-pick small{color:var(--mut);font-size:10.5px}
+.zk-dlg .zk-results{margin-top:12px;max-height:220px;overflow:auto;border:1px solid var(--blue-line);border-radius:8px}
+.zk-dlg .zk-res{padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.06);font-size:11.5px}
+.zk-dlg .zk-res:last-child{border-bottom:0}
+.zk-dlg .zk-res b.ok{color:var(--ok,#3ecf8e)}
+.zk-dlg .zk-res b.fail{color:var(--err,#ff6b6b)}
+.zk-dlg .zk-res b.skip{color:var(--warn,#e8b34b)}
+.zk-dlg .zk-cap{display:flex;justify-content:space-between;align-items:center;margin:14px 0 4px;
+  color:var(--fg2,#9aa7c2);font-size:12px;font-weight:600}
+.zk-dlg .zk-cap button{border:1px solid var(--blue-line);background:var(--blue-soft);color:var(--tx);
+  border-radius:6px;padding:3px 9px;font-size:11px;cursor:pointer}
+.zk-dlg .zk-empty{color:var(--mut);font-size:11.5px;padding:6px 0}
+@media(max-width:760px){.zk-pick-grid{grid-template-columns:1fr}.zk-dlg .zk-row{flex-direction:column;align-items:stretch}.zk-dlg .zk-row>.zk-fix{width:100%}}
+.zk-dlg button{border:1px solid var(--blue-line);background:var(--blue-soft);color:var(--tx);
+  border-radius:6px;padding:5px 10px;font:600 11.5px inherit;cursor:pointer;white-space:nowrap}
+.zk-dlg button:hover{border-color:var(--blue)}
+.zk-dlg .zk-actions button{padding:8px 16px;font-size:12px}
+.zk-dlg .zk-actions button.primary{background:var(--blue,#3f8cff);border-color:transparent;color:#fff}
+
+/* V0.1.7 拉取模型弹窗：搜索栏 + 全选/全部反选 */
+.zk-dlg .zk-disc-search{width:100%;box-sizing:border-box;background:var(--panel2,#121a2e);
+  border:1px solid var(--blue-line);color:var(--fg,#e8ecf5);border-radius:8px;
+  padding:8px 11px;font:12px inherit;outline:none;margin:10px 0 4px}
+.zk-dlg .zk-disc-search:focus{border-color:var(--blue)}
+.zk-dlg .zk-disc-search:-webkit-autofill,.zk-dlg .zk-disc-search:-webkit-autofill:hover,
+.zk-dlg .zk-disc-search:-webkit-autofill:focus{-webkit-text-fill-color:var(--fg,#e8ecf5);
+  -webkit-box-shadow:0 0 0 1000px var(--panel2,#121a2e) inset;caret-color:var(--fg,#e8ecf5);
+  transition:background-color 9999s ease-out 0s}
+.zk-dlg .zk-cap-btns{display:flex;gap:6px}
+.zk-pick[hidden]{display:none}
+
+/* ===== V0.1.7 右侧栏统一为 DS-Bot 0.4.15 原生入口 =====
+ * 原三模式（DSH 对话 / BOT 团队 / BOT 群聊）已合并为单一 DS-Bot 入口；
+ * 以下样式确保 iframe 占满右栏且旧视图不再出现，从根源消除双输入框。 */
+#rightPane > .dsh-bar,
+#rightPane > .dsh-modes,
+#rightPane > .chat-wrap{display:none !important}
+#dsbotFrame{display:block;flex:1 1 auto;width:100%;min-width:0;min-height:0;height:100%;
+  border:0;background:#0f1117;position:relative;z-index:2}
+@media(max-width:760px){
+  #dsbotFrame{min-width:0;width:100%;height:100%}
+}

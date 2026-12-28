@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -71,6 +72,8 @@ DEFAULTS: dict[str, Any] = {
     "bot_mode": "dispatcher",           # dispatcher（调度员单线）| group（群聊协作）
     "bot_require_approval": False,      # BOT 分派到设备是否需要人工批准
     "bot_watchdog_enabled": True,       # 看门狗巡检开关
+    # V0.1.7：Agent/BOT 插件配置清单 {bot_id: [plugin_key]}（不改动 bot_hub 原生结构）
+    "agent_plugins": {},
 }
 
 
@@ -292,15 +295,127 @@ def toggle_plugin(key: str, payload: dict, password: str | None = None):
     return {"ok": True, "key": key, "enabled": cfg["enabled_plugins"][key]}
 
 
+# ---------- V0.1.7：插件添加校验（对齐 DSH-Go 添加插件弹窗原生语义）----------
+PLUGIN_KINDS = ("mcp", "agent", "skill", "tool", "bot")
+_PKG_RE = re.compile(r"^[A-Za-z0-9_@][A-Za-z0-9._/@-]{1,127}$")
+_GH_RE = re.compile(r"^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/.*)?$")
+_CN_PROXY = "https://ghfast.top/"
+
+
+def _validate_plugin_source(payload: dict) -> dict[str, Any]:
+    """校验包名 / GitHub 仓库 / 本地目录，并生成安装命令预览，绝不执行任何安装。"""
+    source = str(payload.get("source") or "package").strip().lower()
+    value = str(payload.get("value") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    kind = str(payload.get("kind") or "mcp").strip().lower()
+    install_src = str(payload.get("install_source") or "cn").strip().lower()
+    errors: list[str] = []
+    warnings: list[str] = []
+    if kind not in PLUGIN_KINDS:
+        errors.append(f"插件类型必须是：{', '.join(PLUGIN_KINDS)}")
+    if not value:
+        errors.append("请填写插件包名、GitHub 仓库地址或本地目录路径")
+    resolved = ""
+    cmd = ""
+    if source == "package":
+        if value and not _PKG_RE.match(value):
+            errors.append("包名格式不正确（示例：@scope/name 或 dsh-plugin-whale-pet）")
+        cmd = f"dsh plugin --profile sdk add {value}" if kind != "skill" else f"dsh skill add {value}"
+    elif source == "github":
+        m = _GH_RE.match(value) if value else None
+        if not m:
+            errors.append("GitHub 地址格式不正确（示例：https://github.com/owner/repo 或 owner/repo）")
+        else:
+            repo = f"{m.group(1)}/{m.group(2)}"
+            url = value if value.startswith("http") else f"https://github.com/{repo}"
+            if install_src == "cn":
+                clone_url = _CN_PROXY + url
+                warnings.append("使用中国大陆镜像源拉取；若代理不可用可切换为「官方源」")
+            else:
+                clone_url = url
+            target = f"~/.dsh-plugins/{m.group(2)}"
+            cmd = f"git clone --depth 1 {clone_url} {target} && dsh plugin --profile sdk add file:{target}"
+    elif source == "local":
+        try:
+            p = Path(value).expanduser()
+            if not p.is_absolute():
+                p = ROOT / p
+            resolved = str(p.resolve())
+            if ".." in Path(value).parts:
+                raise ValueError("路径不允许包含 .. 越级跳转")
+            if not Path(resolved).exists():
+                errors.append(f"本地路径不存在：{resolved}")
+            elif Path(resolved).is_dir() and not (Path(resolved) / "package.json").exists() and not (Path(resolved) / "SKILL.md").exists():
+                warnings.append("目录内未发现 package.json / SKILL.md，请确认这是有效的插件目录")
+            cmd = f"dsh plugin --profile sdk add file:{resolved}"
+        except Exception as e:
+            errors.append("本地路径无效：" + str(e)[:120])
+    else:
+        errors.append("来源类型必须是 package / github / local")
+
+    # 名称/标识推断：优先从包名、仓库名或本地目录名提取（兼容中文插件名）
+    derived = ""
+    if source == "github" and value:
+        gm = _GH_RE.match(value)
+        derived = gm.group(2) if gm else ""
+    elif source == "local" and resolved:
+        derived = Path(resolved).stem if Path(resolved).is_file() else Path(resolved).name
+    elif value:
+        derived = value.split("/")[-1].replace(".git", "")
+    if not name:
+        name = derived or value
+    if not name:
+        errors.append("插件名称不能为空")
+    key_seed = str(payload.get("key") or "").strip() or derived or name
+    key = re.sub(r"[^a-z0-9_-]", "", key_seed.lower()).strip("-_") or "p" + uuid.uuid4().hex[:6]
+    notice = ("请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DSH "
+              "或读取/泄露你的数据。安装前请先在测试设备验证。")
+    return {
+        "ok": not errors, "errors": errors, "warnings": warnings,
+        "security_notice": notice,
+        "preview": {
+            "key": key, "name": name, "kind": kind, "source": source,
+            "value": value, "resolved_path": resolved, "install_source": install_src,
+            "install": cmd,
+            "hint": (f"来源：{source} · 安装源：{'中国大陆镜像源' if install_src == 'cn' else '官方源'}"
+                     + ("" if not resolved else f" · 路径：{resolved}")),
+            "desc": str(payload.get("desc") or "用户自定义插件（DSH 原生添加流程导入）"),
+        },
+    }
+
+
+@router.post("/api/plugins/validate")
+def validate_plugin(payload: dict, password: str | None = None):
+    """添加插件前置校验与命令预览（校验通过才可提交）。"""
+    _auth(password)
+    return _validate_plugin_source(payload)
+
+
 @router.post("/api/plugins/market/add")
 def add_market_plugin(payload: dict, password: str | None = None):
-    """本地导入插件 / Skill 到自定义清单（写 config/plugins.custom.yaml）。"""
+    """导入插件 / Skill 到自定义清单（写 config/plugins.custom.yaml），带完整校验与结果反馈。"""
     _auth(password)
-    name = str(payload.get("name", "")).strip()
-    key = str(payload.get("key", "")).strip() or uuid.uuid4().hex[:8]
-    kind = str(payload.get("kind", "mcp"))
-    if not name:
-        raise HTTPException(400, "插件名称不能为空")
+    from . import plugins
+    if payload.get("source") and payload.get("value"):
+        v = _validate_plugin_source(payload)
+        if not v["ok"]:
+            raise HTTPException(400, "；".join(v["errors"]))
+        preview = v["preview"]
+    else:
+        name = str(payload.get("name", "")).strip()
+        if not name:
+            raise HTTPException(400, "插件名称不能为空")
+        kind = str(payload.get("kind", "mcp"))
+        if kind not in PLUGIN_KINDS:
+            raise HTTPException(400, f"插件类型必须是：{', '.join(PLUGIN_KINDS)}")
+        key = re.sub(r"[^a-z0-9_-]", "", str(payload.get("key", "")).strip().lower()) or uuid.uuid4().hex[:8]
+        preview = {
+            "key": key, "name": name, "kind": kind,
+            "install": str(payload.get("install", "")),
+            "hint": str(payload.get("hint", "自定义安装命令")),
+            "desc": str(payload.get("desc", "用户自定义插件")),
+        }
+    key = preview["key"]
     path = ROOT / "config" / "plugins.custom.yaml"
     items = []
     if path.exists():
@@ -310,15 +425,128 @@ def add_market_plugin(payload: dict, password: str | None = None):
             items = []
     if not isinstance(items, list):
         items = []
+    existed = any(isinstance(p, dict) and p.get("key") == key for p in items)
     items = [p for p in items if isinstance(p, dict) and p.get("key") != key]
-    items.append({
-        "key": key, "name": name, "kind": kind,
-        "desc": str(payload.get("desc", "用户自定义插件")),
-        "install": str(payload.get("install", "")),
-        "hint": str(payload.get("hint", "自定义安装命令")),
-    })
+    if any(p.get("key") == key for p in plugins.catalog()):
+        existed = True
+    entry = {
+        "key": key, "name": preview["name"], "kind": preview["kind"],
+        "desc": preview["desc"], "install": preview["install"],
+        "hint": preview["hint"],
+    }
+    if isinstance(payload.get("install_os"), dict):
+        entry["install_os"] = payload["install_os"]
+    items.append(entry)
     path.write_text(yaml.safe_dump(items, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    return {"ok": True, "key": key, "count": len(items)}
+    return {
+        "ok": True, "key": key, "count": len(items),
+        "replaced": existed,
+        "plugin": next(p for p in items if isinstance(p, dict) and p.get("key") == key),
+        "message": f"{'已更新' if existed else '已导入'}插件「{preview['name']}」，可在插件市场配置到设备与 Agent",
+    }
+
+
+@router.get("/api/plugins/targets")
+def plugin_targets(password: str | None = None):
+    """选择题式配置目标：设备清单 + BOT/Agent 清单（含在线与绑定关系）。"""
+    _auth(password)
+    devs = []
+    for did, d in (_hub.devices if _hub else {}).items():
+        cfg = getattr(d, "cfg", None)
+        devs.append({
+            "id": did,
+            "name": getattr(cfg, "name", "") or did,
+            "os": getattr(cfg, "os", "") or "",
+            "online": getattr(d, "agent", None) and d.agent.value == "online",
+        })
+    bots = bot_hub.list_bots().get("bots", [])
+    agents = [{
+        "id": b.get("id"), "name": b.get("name"), "avatar": b.get("avatar", "🤖"),
+        "device_id": b.get("device_id", ""), "engine": b.get("engine", "agent"),
+        "kind": b.get("kind", "worker"),
+    } for b in bots]
+    cfg = load_console()
+    return {
+        "devices": devs, "agents": agents,
+        "agent_plugins": cfg.get("agent_plugins") or {},
+    }
+
+
+@router.post("/api/plugins/configure")
+def configure_plugin(payload: dict, password: str | None = None):
+    """一键/选择题式把插件配置到指定设备与 Agent（复用既有 Agent 任务通道，不重写）。"""
+    _auth(password)
+    from . import plugins
+    key = str(payload.get("key") or "").strip()
+    plugin = next((p for p in plugins.catalog() if p.get("key") == key), None)
+    if not plugin:
+        raise HTTPException(404, "插件不存在")
+    targets = plugin_targets(password)
+    all_dev_ids = [d["id"] for d in targets["devices"]]
+    all_bot_ids = [a["id"] for a in targets["agents"]]
+    if payload.get("all_devices") or payload.get("all_agents"):
+        dev_ids = all_dev_ids
+        bot_ids = all_bot_ids
+    else:
+        dev_ids = [str(x) for x in (payload.get("device_ids") or []) if str(x) in all_dev_ids]
+        bot_ids = [str(x) for x in (payload.get("bot_ids") or []) if str(x) in all_bot_ids]
+    if not dev_ids and not bot_ids:
+        raise HTTPException(400, "请至少选择一台设备或一个 Agent")
+
+    path = str(payload.get("path") or "").strip()
+    cfg = load_console()
+    results: list[dict[str, Any]] = []
+    commands: dict[str, str] = {}
+    # 1) 设备：通过既有 via=agent 任务通道下发安装命令
+    for did in dev_ids:
+        dev = (_hub.devices or {}).get(did)
+        if not dev:
+            results.append({"type": "device", "id": did, "status": "fail", "reason": "设备不存在"})
+            continue
+        dev_os = str(getattr(getattr(dev, "cfg", None), "os", "") or "")
+        cmd = plugins.install_command(plugin, path, os_name=dev_os)
+        if not cmd or "无需安装" in cmd:
+            results.append({"type": "device", "id": did, "status": "skip", "reason": "该插件无需下发安装命令"})
+            continue
+        try:
+            task = _hub.create_task(TaskCreate(
+                device_id=did, title=f"配置插件：{plugin.get('name', key)}",
+                command=cmd, via="agent", require_approval=False,
+            ))
+            _hub.approve_task(task.id)
+            commands[did] = cmd
+            results.append({"type": "device", "id": did, "status": "ok", "task_id": task.id, "command": cmd})
+        except Exception as e:
+            results.append({"type": "device", "id": did, "status": "fail", "reason": str(e)[:160]})
+
+    # 2) Agent/BOT：把插件登记到选中 Agent 的能力清单并启用
+    ap = dict(cfg.get("agent_plugins") or {})
+    enabled = dict(cfg.get("enabled_plugins") or {})
+    enabled[key] = True
+    for bid in bot_ids:
+        cur = list(ap.get(bid) or [])
+        if key not in cur:
+            cur.append(key)
+        ap[bid] = cur
+        results.append({"type": "agent", "id": bid, "status": "ok", "plugins": cur})
+    cfg["agent_plugins"] = ap
+    cfg["enabled_plugins"] = enabled
+    save_console(cfg)
+
+    ok_dev = sum(1 for r in results if r["type"] == "device" and r["status"] == "ok")
+    ok_agent = sum(1 for r in results if r["type"] == "agent" and r["status"] == "ok")
+    return {
+        "ok": True, "key": key, "plugin_name": plugin.get("name", key),
+        "commands": commands, "results": results,
+        "summary": {
+            "devices_selected": len(dev_ids), "agents_selected": len(bot_ids),
+            "device_ok": ok_dev, "device_skip": sum(1 for r in results if r["type"] == "device" and r["status"] == "skip"),
+            "device_fail": sum(1 for r in results if r["type"] == "device" and r["status"] == "fail"),
+            "agent_ok": ok_agent,
+        },
+        "message": f"已配置「{plugin.get('name', key)}」→ {ok_dev} 台设备、{ok_agent} 个 Agent",
+        "agent_plugins": ap,
+    }
 
 
 @router.post("/api/skills/{key}/toggle")

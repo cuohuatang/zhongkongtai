@@ -8,7 +8,7 @@
 <link rel="icon" href="/static/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/logo.png">
 <meta name="theme-color" content="#4d6bfe">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=0.1.7">
 </head>
 <body>
 <header>
@@ -166,7 +166,7 @@
             <h3>🤖 DSH 智能体底座</h3>
             <p class="cfg-tip">DSH 是智能体运行与调度底座（会话、任务路由、模型调用、工具执行），<b>模型在这里从下拉框选择</b>；打开开关 + 填 API Key，对话与 via=DSH 任务才会真正执行。主模型失败时自动切到备用模型。Key 只存 .env。</p>
             <div class="cfg-line"><label>启用</label><input type="checkbox" id="cfgDshOn"></div>
-            <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
+            <div class="cfg-line"><label>API Key</label><input type="password" id="cfgDshKey" placeholder="已配置则留空" autocomplete="new-password" autocapitalize="off" spellcheck="false"><span id="cfgDshKeyHint" class="cfg-hint"></span></div>
             <div class="cfg-line"><label>主模型</label>
               <select id="cfgDshModel"></select>
               <button class="ico-test" title="测试主模型连接" onclick="testActiveModel()">🔌</button>
@@ -176,11 +176,16 @@
             <div id="dshStatusBox" class="cfg-tip"></div>
           </section>
 
-          <!-- 8 模型供应商（增强） -->
+          <!-- 8 模型供应商（V0.1.7 增强：拉取模型列表 · 筛选 · 可交互测试 · 自定义模型改名） -->
           <section class="cfg-sec" data-pg="models">
             <h3>⚡ 模型供应商与模型管理</h3>
-            <p class="cfg-tip">与 DSH-Go 一致的多供应商体系：填 API Key → 点 🔌 测试连接 → 选主模型与备用模型 → 右栏输入框即时切换。支持 ＋ 新增供应商 / 模型、－ 删除，密钥只写 .env。</p>
-            <div class="list-bar"><span>供应商 / 模型</span><button class="ico-add" title="新增供应商" onclick="addProvider()">＋ 新增供应商</button></div>
+            <p class="cfg-tip">对齐 DSH-Go 原生 <span class="mono">llm/discoverModels</span>：填 API Key → 🔄 拉取模型列表 → 🔍 筛选 → 🧪 交互测试 → 选主/备模型。支持编辑供应商与自定义模型显示名，密钥只写 .env，草稿探测不落库。</p>
+            <div class="list-bar">
+              <span>供应商 / 模型</span>
+              <input id="modelFilter" class="mdl-filter" placeholder="🔍 筛选模型 ID / 显示名 / 供应商…" oninput="renderProviderCards()">
+              <button class="mini" onclick="openModelTester()">🧪 模型测试</button>
+              <button class="ico-add" title="新增供应商" onclick="addProvider()">＋ 新增供应商</button>
+            </div>
             <div id="providerList" class="cfg-list"></div>
           </section>
 
@@ -195,22 +200,15 @@
             </div>
           </section>
 
-          <!-- 10 插件市场（增强） -->
+          <!-- 10 插件市场（V0.1.7 增强：原生添加弹窗 · 一键配置到所有 Agent · 选择题式设备/Agent 配置） -->
           <section class="cfg-sec" data-pg="market">
-            <h3>🧩 插件市场（安装 · 启用 · 停用）</h3>
-            <p class="cfg-tip">内置 Freefall 主力驾驶员 / OpenSky 备选 / RustDesk 兜底 / CrossDesk MCP 等；可一键分发到设备，也可导入本地插件包。</p>
+            <h3>🧩 插件市场（配置 · 启用 · 停用）</h3>
+            <p class="cfg-tip">内置 Freefall 主力驾驶员 / OpenSky 备选 / RustDesk 兜底 / CrossDesk MCP 等；可「一键配置到所有 Agent」或以选择题方式单独选择设备与 Agent，并查看逐项确认结果与执行反馈。</p>
             <div class="market-tools">
-              <button class="mini" onclick="showAddPlugin()">＋ 导入本地插件 / Skill</button>
+              <button class="mini" onclick="openAddPlugin()">＋ 添加插件</button>
               <button class="mini" onclick="switchSetPage('skills')">查看 Skill 市场 →</button>
             </div>
             <div id="pluginList" class="cfg-list"></div>
-            <div id="addPluginBox" class="add-plugin" hidden>
-              <h4>导入自定义插件</h4>
-              <input id="apName" placeholder="插件名称"><input id="apKey" placeholder="标识（英文，可留空）">
-              <select id="apKind"><option value="mcp">MCP</option><option value="agent">驾驶员</option><option value="skill">Skill</option><option value="tool">工具</option></select>
-              <input id="apCmd" placeholder="安装命令（可选）">
-              <button class="primary" onclick="addPlugin()">加入市场</button>
-            </div>
           </section>
 
           <!-- 11 Skill 市场（增强） -->
@@ -224,7 +222,7 @@
           <section class="cfg-sec" data-pg="security">
             <h3>🔑 访问口令与安全</h3>
             <p class="cfg-tip">网页/手机进控制台要输这个口令。留空 = 不改原来的口令。</p>
-            <div class="cfg-line"><label>新口令</label><input type="password" id="cfgPassword" placeholder="留空保持不变"></div>
+            <div class="cfg-line"><label>新口令</label><input type="password" id="cfgPassword" placeholder="留空保持不变" autocomplete="new-password" autocapitalize="off" spellcheck="false"></div>
             <div class="cfg-line"><label>会话保持</label><label class="chk"><input type="checkbox" checked> 当前浏览器记住本次会话口令</label></div>
           </section>
 
@@ -447,20 +445,10 @@
   <div class="splitter" id="xSplit" title="拖动调整右侧栏宽度"></div>
 
   <aside class="right-pane" id="rightPane">
-    <div class="dsh-bar">
-      <span class="dsh-mark">◈</span><span class="dsh-title">DSH-Go Agent</span>
-      <span class="dsh-sub">蜂巢 · 原生对话 · MCP</span><span class="dsh-dots"><i></i><i></i><i></i></span>
-      <span class="dsh-actions">
-        <button title="蜂巢" onclick="xToast('蜂巢多智能体拓扑')">⬡</button>
-        <button title="外观主题" onclick="openSettings('appearance')">◐</button>
-        <button title="新会话" onclick="xNewChat()">＋</button>
-      </span>
-    </div>
-    <div class="dsh-modes" id="botModeBar" role="tablist">
-      <button class="dm-btn on" id="dmChat" onclick="botSwitchMode('chat')" title="与 DSH 智能体对话">💬 DSH 对话</button>
-      <button class="dm-btn" id="dmDispatch" onclick="botSwitchMode('dispatcher')" title="BOT 团队：只跟主BOT聊，它自动分派">🤖 BOT 团队</button>
-      <button class="dm-btn" id="dmGroup" onclick="botSwitchMode('group')" title="BOT 群聊：总管在群里安排分工">👥 BOT 群聊</button>
-    </div>
+    <!-- V0.1.7：右侧栏统一为 DS-Bot 0.4.15 原生入口（源码优先，不重写）。
+         内嵌原生 Host 提供的完整界面与 API：DSH Agent 对话、+新建 Bot、新建群聊全部在原生侧栏承载。 -->
+    <iframe id="dsbotFrame" class="dsbot-frame" src="/dsbot/" title="DS Bot 原生工作台"
+      allow="clipboard-read; clipboard-write; fullscreen; microphone; autoplay"></iframe>
     <div class="chat-wrap" id="view-bot" hidden>
       <div class="chat-head"><span id="botViewTitle">🤖 BOT 团队 · 只跟主BOT（调度员）聊</span>
         <span class="chat-sub" id="botViewSub">调度员拆解需求 → 分派对口 BOT → 跟进汇报 · 看门狗 5 分钟巡检</span>
@@ -605,6 +593,13 @@
     </div>
   </div>
 </div>
-<script src="/static/app.js"></script>
+<!-- V0.1.7 通用原生弹窗：添加插件 / 配置到设备与 Agent / 模型测试 -->
+<div id="zkDialog" class="hw-modal" hidden onclick="if(event.target===this)closeZkDialog()">
+  <div class="hw-dialog zk-dlg">
+    <div class="hw-dialog-head"><h3 id="zkDialogTitle"></h3><button type="button" onclick="closeZkDialog()">✕</button></div>
+    <div class="hw-dialog-body" id="zkDialogBody"></div>
+  </div>
+</div>
+<script src="/static/app.js?v=0.1.7"></script>
 </body>
 </html>

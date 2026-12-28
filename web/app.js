@@ -624,7 +624,7 @@ async function loadPlugins() {
         <div class="pdesc">${escapeHtml(pl.desc)}</div>
         <div class="prow">
           <input type="text" data-path="${escapeAttr(pl.key)}" placeholder="${escapeAttr(pl.hint || '包路径（可选）')}">
-          <button class="deploy" data-deploy="${escapeAttr(pl.key)}" onclick="deployPlugin(this)">装到所有设备</button>
+          <button class="deploy" data-deploy="${escapeAttr(pl.key)}" onclick="configurePluginAll('${escapeAttr(pl.key)}')">⚡ 一键配置到所有 Agent</button>
         </div>
       </div>`).join('');
   } catch (e) {
@@ -1222,8 +1222,9 @@ function renderExtSections() {
       <button class="mini ${p.enabled ? 'btn-ok' : 'btn-off'}" data-ptog="${escapeAttr(p.key)}" onclick="xTogglePlugin('${escapeAttr(p.key)}',this)">${p.enabled ? '✓ 已启用' : '启用'}</button></div>
     <div class="pdesc">${escapeHtml(p.desc || '')}${p.hint ? '<br><span style="opacity:.75">' + escapeHtml(p.hint) + '</span>' : ''}</div>
     <div class="plug-actions">
-      <input type="text" data-path="${escapeAttr(p.key)}" placeholder="${escapeAttr(p.hint || '包路径（可选）')}">
-      <button class="deploy" data-deploy="${escapeAttr(p.key)}" onclick="deployPlugin(this)">装到所有设备</button>
+      <input type="text" data-path="${escapeAttr(p.key)}" placeholder="${escapeAttr(p.hint || '包路径（可选）')}" autocomplete="off">
+      <button class="deploy" data-deploy="${escapeAttr(p.key)}" onclick="configurePluginAll('${escapeAttr(p.key)}')">⚡ 一键配置到所有 Agent</button>
+      <button class="mini" onclick="openConfigurePlugin('${escapeAttr(p.key)}')">☑ 选择设备 / Agent</button>
     </div>
   </div>`).join('');
 
@@ -1938,7 +1939,11 @@ function renderModelSelects() {
 }
 async function saveActiveModels(toast = true) {
   const active = document.getElementById('cfgDshModel')?.value || modelHub.active_model || '';
-  const fallback = document.getElementById('cfgDshFallback')?.value ?? (modelHub.fallback_model || '');
+  const fmEl = document.getElementById('cfgDshFallback');
+  // 下拉尚未加载模型选项时不得把空值写回后端，避免清空已保存的备用模型
+  const fallback = (fmEl && fmEl.options.length > 1)
+    ? fmEl.value
+    : (document.getElementById('cfgDshFallback')?.value || modelHub.fallback_model || '');
   try {
     const r = await fetch(`/api/models/active${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ active_model: active, fallback_model: fallback }) });
@@ -2864,4 +2869,470 @@ async function loadBotSettings() {
 function botOnWatchdog(payload) {
   botTasksLoaded = false;
   if (botMode !== 'chat') botLoadTasks(true);
+}
+
+/* ===================================================================
+   V0.1.7：后台设置逐项增强（源码优先 · 增量覆盖，不重写既有模块）
+   参照 DSH-Go: llm/discoverModels（草稿不落库）、MCP 表单字段级校验、
+   添加插件安全提示与安装源、资源库筛选排序。
+   =================================================================== */
+function zkDialog(title, html) {
+  const m = document.getElementById('zkDialog');
+  if (!m) return;
+  document.getElementById('zkDialogTitle').textContent = title;
+  document.getElementById('zkDialogBody').innerHTML = html;
+  m.hidden = false;
+}
+function closeZkDialog() {
+  const m = document.getElementById('zkDialog');
+  if (m) m.hidden = true;
+}
+function zkMsg(id, text, kind) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = 'zk-msg ' + (kind || '');
+  el.textContent = text || '';
+}
+function toggleSecret(id, btn) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const on = el.type === 'password';
+  el.type = on ? 'text' : 'password';
+  if (btn) btn.textContent = on ? '🙈' : '👁';
+}
+
+/* ---------- 模型：拉取列表 / 筛选 / 交互测试 / 自定义改名 ---------- */
+function modelLabel(m) {
+  const labels = (modelHub && modelHub.model_labels) || {};
+  return labels[m] || m;
+}
+function toggleProviderSecret(key, btn) {
+  const el = document.querySelector(`[data-pkey="${CSS.escape ? CSS.escape(key) : key}"]`);
+  if (el) toggleSecret(el.id || ('pkey_' + key), btn);
+}
+/* 覆盖旧版 renderProviderCards：保留主备/启停/增删语义，补齐防 autofill、筛选、拉取、测试、改名 */
+function renderProviderCards() {
+  const box = document.getElementById('providerList');
+  if (!box) return;
+  const q = (document.getElementById('modelFilter')?.value || '').trim().toLowerCase();
+  const cards = (modelHub.providers || []).map(p => {
+    const key = escapeAttr(p.key);
+    const pkeyId = 'pkey_' + p.key.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const models = (p.models || []).filter(m => !q
+      || m.toLowerCase().includes(q)
+      || String((p.model_labels || {})[m] || '').toLowerCase().includes(q)
+      || String(p.name || '').toLowerCase().includes(q));
+    if (q && !models.length && !String(p.name || '').toLowerCase().includes(q)) return '';
+    const isActive = (p.models || []).includes(modelHub.active_model);
+    const isFallback = (p.models || []).includes(modelHub.fallback_model);
+    return `<div class="plug-card prov-card">
+      <div class="plug-top"><span class="pname" title="点击编辑供应商名称" onclick="renameProvider('${key}')">⚡ ${escapeHtml(p.name || p.key)} ✎</span>
+        <span class="st ${p.api_key_configured ? 'st-yes' : 'st-no'}">${p.api_key_configured ? '✓ 密钥已配置' : '未配置'}</span>
+        <span class="row-icos">
+          <button class="ico-test" title="测试连接" onclick="testModelProvider('${key}',this)">🔌</button>
+          <button class="mini" title="🔄 拉取模型列表（DSH-Go discoverModels）" onclick="discoverProviderModels('${key}')">🔄 拉取</button>
+          <button class="mini" title="🧪 测试模型对话" onclick="openModelTester('${escapeAttr(modelHub.active_model || p.models?.[0] || '')}','${key}')">🧪 测试</button>
+          <button class="ico-add" title="新增模型" onclick="addModel('${key}')">＋</button>
+          <button class="ico-del" title="删除供应商" onclick="delProvider('${key}')">－</button>
+        </span></div>
+      <div class="plug-actions">
+        <input id="${pkeyId}" type="password" data-pkey="${key}" placeholder="${p.api_key_configured ? 'API Key 留空不改' : '粘贴 API Key'}"
+          autocomplete="new-password" autocapitalize="off" spellcheck="false">
+        <button type="button" class="mini zk-fix" title="显示 / 隐藏密钥" onclick="toggleProviderSecret('${key}',this)">👁</button>
+        <input type="text" data-purl="${key}" value="${escapeAttr(p.base_url || '')}" placeholder="Base URL" autocomplete="off">
+        <button class="mini" onclick="saveProvider('${key}',this)">保存</button>
+      </div>
+      <div class="pdesc provider-models">
+        ${models.map(m => `<span class="model-chip ${m === modelHub.active_model ? 'main' : (m === modelHub.fallback_model ? 'bak' : '')}"
+          onclick="xUseModel('${escapeAttr(m)}','active_model')" title="模型 ID：${escapeAttr(m)}｜点击设为主模型">${escapeHtml(modelLabel(m))}${m === modelHub.active_model ? ' ★主' : (m === modelHub.fallback_model ? ' ☆备' : '')}</span>
+          <button class="mdl-edit" title="编辑显示名称（${escapeAttr(m)}）" onclick="renameModel('${key}','${escapeAttr(m)}')">✎</button>
+          <button class="ico-del sm" title="删除模型 ${escapeAttr(m)}" onclick="delModel('${key}','${escapeAttr(m)}')">×</button>`).join('')
+          || '<span class="cfg-hint">' + (q ? '无匹配模型' : '暂无模型，点 🔄 拉取或 ＋ 新增') + '</span>'}
+      </div>
+      <div class="prov-tools">
+        <button class="mini" onclick="xUseModel('${escapeAttr(p.models?.[0] || '')}','active_model')">设为主模型</button>
+        ${p.models?.[1] ? `<button class="mini" onclick="xUseModel('${escapeAttr(p.models[1])}','fallback_model')">设为备用</button>` : ''}
+        <button class="mini" onclick="openModelTester('${escapeAttr(p.models?.[0] || '')}','${key}')">🧪 模型测试</button>
+        <span class="mdl-count">${(p.models || []).length} 个模型${isActive ? ' · 当前主供应商' : (isFallback ? ' · 当前备用供应商' : '')}</span>
+      </div>
+    </div>`;
+  }).filter(Boolean).join('');
+  box.innerHTML = cards || '<p class="cfg-tip">无匹配供应商或模型</p>';
+}
+async function renameProvider(key) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const name = prompt('编辑供应商显示名称', p.name || key);
+  if (!name || !name.trim() || name.trim() === p.name) return;
+  const r = await fetch(`/api/models/providers/${encodeURIComponent(key)}/rename${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
+  const d = await r.json();
+  if (r.ok) { modelHub = { ...modelHub, ...d }; renderProviderCards(); xToast('✓ 供应商名称已更新'); }
+  else xToast('改名失败：' + (d.detail || r.status));
+}
+async function renameModel(key, m) {
+  const cur = modelLabel(m);
+  const name = prompt(`编辑模型「${m}」的显示名称`, cur);
+  if (name === null) return;
+  const r = await fetch(`/api/models/providers/${encodeURIComponent(key)}/rename-model${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: m, name: name.trim() }) });
+  const d = await r.json();
+  if (r.ok) { modelHub = { ...modelHub, ...d }; renderProviderCards(); renderModelSelects(); xToast(name.trim() ? '✓ 模型显示名已更新' : '已恢复模型 ID 显示'); }
+  else xToast('改名失败：' + (d.detail || r.status));
+}
+async function discoverProviderModels(key, adopt = false) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const base = document.querySelector(`[data-purl="${CSS.escape ? CSS.escape(key) : key}"]`)?.value || p.base_url || '';
+  const apiKey = document.querySelector(`[data-pkey="${CSS.escape ? CSS.escape(key) : key}"]`)?.value || '';
+  zkDialog('🔄 拉取模型列表 · ' + (p.name || key), `
+    <p class="zk-sub">对齐 DSH-Go 原生 <span class="mono">llm/discoverModels</span>：探测结果仅用于本次预览，<b>不自动落库</b>；点「采纳选中模型」后才保存。</p>
+    <div id="disMsg" class="zk-msg"></div>
+    <div id="disBody" class="zk-preview">正在连接 ${escapeHtml(base || '未填写 Base URL')} …</div>
+    <div class="zk-actions">
+      <button type="button" onclick="closeZkDialog()">关闭</button>
+      <button type="button" class="primary" id="disAdopt" disabled onclick="adoptDiscoveredModels('${escapeAttr(key)}')">采纳选中模型</button>
+    </div>`);
+  try {
+    const r = await fetch(`/api/models/providers/${encodeURIComponent(key)}/discover${P()}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base_url: base, api_key: apiKey, adopt: false }) });
+    const d = await r.json();
+    if (!d.ok) {
+      zkMsg('disMsg', '✗ ' + (d.message || '拉取失败'), 'err');
+      document.getElementById('disBody').textContent = '请检查 Base URL、API Key 与网络连通性。';
+      return;
+    }
+    zkMsg('disMsg', `✓ ${d.message}` + (d.latency_ms != null ? `（${d.latency_ms}ms）` : ''), 'ok');
+    const list = d.discovered || [];
+    document.getElementById('disBody').innerHTML = list.length
+      ? `<input id="disFilter" class="zk-disc-search" type="text" placeholder="🔍 搜索模型名称 / ID / 上下文…" autocomplete="off" spellcheck="false" oninput="filterDiscoveredModels()">
+         <div class="zk-cap"><span id="disCapText">共 ${list.length} 个模型</span>
+           <span class="zk-cap-btns">
+             <button type="button" onclick="zkDiscSelect('all')">全选</button>
+             <button type="button" onclick="zkDiscSelect('invert')">全部反选</button>
+           </span></div>
+         <div id="disList">${list.map((x, i) => `<label class="zk-pick" style="margin-bottom:5px"
+           data-disc-text="${escapeAttr(((x.name || '') + ' ' + (x.id || '') + ' ' + (x.context_window || '')).toLowerCase())}">
+           <input type="checkbox" data-disc="${escapeAttr(x.id)}" ${x.id !== 'custom-model' ? 'checked' : ''} onchange="zkDiscCount()">
+           <span><b>${escapeHtml(x.name || x.id)}</b><br><small class="mono">${escapeHtml(x.id)}${x.context_window ? ' · ' + x.context_window + ' ctx' : ''}</small></span></label>`).join('')}</div>`
+      : '端点可达但未返回模型列表，可点 ＋ 手动添加模型 ID。';
+    zkDiscCount();
+    document.getElementById('disAdopt').disabled = !list.length;
+    window._zkDiscovered = { key, list };
+    if (adopt) adoptDiscoveredModels(key);
+  } catch (e) {
+    zkMsg('disMsg', '拉取异常：' + e, 'err');
+  }
+}
+function zkDiscRows() {
+  return Array.from(document.querySelectorAll('#disList .zk-pick'));
+}
+function zkDiscCount() {
+  const rows = zkDiscRows();
+  const shown = rows.filter(r => !r.hidden).length;
+  const sel = rows.filter(r => r.querySelector('input[data-disc]')?.checked).length;
+  const cap = document.getElementById('disCapText');
+  if (cap) cap.textContent = (shown !== rows.length)
+    ? `显示 ${shown} / 共 ${rows.length} 个模型 · 已选 ${sel}`
+    : `共 ${rows.length} 个模型 · 已选 ${sel}`;
+}
+function filterDiscoveredModels() {
+  const q = (document.getElementById('disFilter')?.value || '').trim().toLowerCase();
+  zkDiscRows().forEach(r => { r.hidden = !!(q && !(r.dataset.discText || '').includes(q)); });
+  zkDiscCount();
+}
+function zkDiscSelect(mode) {
+  zkDiscRows().filter(r => !r.hidden).forEach(r => {
+    const box = r.querySelector('input[data-disc]');
+    if (box) box.checked = mode === 'all' ? true : !box.checked;
+  });
+  zkDiscCount();
+}
+async function adoptDiscoveredModels(key) {
+  const ctx = window._zkDiscovered || {};
+  const ids = Array.from(document.querySelectorAll('[data-disc]:checked')).map(x => x.dataset.disc);
+  if (!ids.length) { xToast('请先勾选要采纳的模型'); return; }
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const labels = {};
+  (ctx.list || []).forEach(x => { if (ids.includes(x.id) && x.name && x.name !== x.id) labels[x.id] = x.name; });
+  const r = await fetch(`/api/models/providers${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, name: p.name, env: p.env, api_kind: p.api_kind,
+      base_url: p.base_url, models: ids, model_labels: labels }) });
+  const d = await r.json();
+  if (r.ok) {
+    modelHub = { ...modelHub, ...d };
+    renderProviderCards(); renderModelSelects();
+    zkMsg('disMsg', `✓ 已采纳 ${ids.length} 个模型到「${p.name || key}」`, 'ok');
+    xToast(`✓ 已采纳 ${ids.length} 个模型`);
+  } else zkMsg('disMsg', '保存失败：' + (d.detail || r.status), 'err');
+}
+async function addModel(key) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  zkDialog('＋ 新增模型 · ' + (p.name || key), `
+    <p class="zk-sub">新增模型 ID 到该供应商；显示名可留空（默认显示 ID），之后可随时点 ✎ 编辑。</p>
+    <label>模型 ID（接口实际使用的名称）</label><input id="nmId" type="text" placeholder="如 deepseek-chat / qwen2.5:14b" autocomplete="off">
+    <label>显示名称（可选）</label><input id="nmName" type="text" placeholder="如 DeepSeek V3 对话" autocomplete="off">
+    <div id="nmMsg" class="zk-msg"></div>
+    <div class="zk-actions"><button type="button" onclick="closeZkDialog()">取消</button>
+      <button type="button" class="primary" onclick="submitAddModel('${escapeAttr(key)}')">加入模型列表</button></div>`);
+  document.getElementById('nmId').focus();
+}
+async function submitAddModel(key) {
+  const p = (modelHub.providers || []).find(x => x.key === key) || {};
+  const id = document.getElementById('nmId')?.value.trim() || '';
+  const name = document.getElementById('nmName')?.value.trim() || '';
+  if (!id) { zkMsg('nmMsg', '请填写模型 ID', 'err'); return; }
+  if ((p.models || []).includes(id)) { zkMsg('nmMsg', '该模型已存在于此供应商', 'warn'); return; }
+  const labels = { ...(p.model_labels || {}) };
+  if (name) labels[id] = name;
+  const r = await fetch(`/api/models/providers${P()}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, models: [...(p.models || []), id], model_labels: labels }) });
+  const d = await r.json();
+  if (r.ok) {
+    modelHub = { ...modelHub, ...d }; renderProviderCards(); renderModelSelects();
+    xToast('✓ 已新增模型：' + (name || id)); closeZkDialog();
+  } else zkMsg('nmMsg', '新增失败：' + (d.detail || r.status), 'err');
+}
+function openModelTester(model, providerKey) {
+  const opts = (modelHub.all_models || []).map(m =>
+    `<option value="${escapeAttr(m)}" ${m === model ? 'selected' : ''}>${escapeHtml(modelLabel(m))} · ${escapeHtml(m)}</option>`).join('');
+  zkDialog('🧪 模型交互测试', `
+    <p class="zk-sub">对指定模型发一条真实最小对话；临时 Base URL / API Key <b>只用于本次请求，不落库</b>。</p>
+    <label>选择模型</label><select id="mtModel" onchange="mtSyncProvider()">${opts || '<option value="">暂无模型</option>'}</select>
+    <label>测试提示词</label><textarea id="mtPrompt" rows="2" autocomplete="off">请只回复：OK</textarea>
+    <div class="zk-row" style="margin-top:8px">
+      <div><label>临时 Base URL（可选）</label><input id="mtBase" type="text" placeholder="留空 = 用已保存的供应商地址" autocomplete="off"></div>
+      <div><label>临时 API Key（可选）</label><input id="mtKey" type="password" placeholder="留空 = 用已保存密钥" autocomplete="new-password"></div>
+    </div>
+    <div id="mtMsg" class="zk-msg"></div>
+    <pre id="mtOut" class="zk-preview" style="white-space:pre-wrap;max-height:220px;overflow:auto">点击「开始测试」发起真实模型调用…</pre>
+    <div class="zk-actions"><button type="button" onclick="closeZkDialog()">关闭</button>
+      <button type="button" class="primary" onclick="runModelTest('${escapeAttr(providerKey || '')}')">开始测试</button></div>`);
+}
+function mtSyncProvider() {
+  const m = document.getElementById('mtModel')?.value || '';
+  const p = (modelHub.providers || []).find(x => (x.models || []).includes(m));
+  document.getElementById('mtBase').placeholder = p?.base_url ? '默认：' + p.base_url : '留空 = 用已保存的供应商地址';
+}
+async function runModelTest(providerKey) {
+  const model = document.getElementById('mtModel')?.value || '';
+  const prompt = document.getElementById('mtPrompt')?.value || '请只回复：OK';
+  const base_url = document.getElementById('mtBase')?.value.trim() || '';
+  const api_key = document.getElementById('mtKey')?.value.trim() || '';
+  const out = document.getElementById('mtOut');
+  if (!model) { zkMsg('mtMsg', '请先选择模型', 'err'); return; }
+  const btn = document.querySelector('#zkDialog .zk-actions .primary');
+  if (btn) { btn.disabled = true; btn.textContent = '测试中…'; }
+  if (out) out.textContent = `正在调用 ${model} …`;
+  try {
+    const r = await fetch(`/api/models/test${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, provider_key: providerKey, prompt, base_url, api_key }) });
+    const d = await r.json();
+    zkMsg('mtMsg', `${d.ok ? '✓' : '✗'} ${d.message || d.detail || r.status}` + (d.latency_ms != null ? `（${d.latency_ms}ms）` : ''), d.ok ? 'ok' : 'err');
+    if (out) out.textContent = d.ok
+      ? `供应商：${d.provider || '—'}\n模型：${d.model}\n提示词：${d.prompt}\n回复：${d.reply || '（空回复）'}\n延迟：${d.latency_ms ?? '—'}ms`
+      : (d.detail || d.message || '调用失败');
+  } catch (e) {
+    zkMsg('mtMsg', '测试异常：' + e, 'err');
+    if (out) out.textContent = '测试异常：' + e;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '开始测试'; }
+  }
+}
+
+/* ---------- 插件：原生添加弹窗（校验 · 安装源 · 安全提示 · 结果反馈） ---------- */
+function showAddPlugin() { openAddPlugin(); }
+function openAddPlugin() {
+  zkDialog('＋ 添加插件', `
+    <p class="zk-sub">添加插件的包名、GitHub 仓库地址或本地目录路径。</p>
+    <label>来源类型</label>
+    <select id="apSource" onchange="apOnSource()">
+      <option value="package">包名（npm / PyPI / DSH 插件包）</option>
+      <option value="github">GitHub 仓库地址</option>
+      <option value="local">本地目录 / 包路径</option>
+    </select>
+    <label id="apValueLabel">包名 / GitHub 仓库 / 本地路径</label>
+    <input id="apValue" type="text" placeholder="例如 dsh-plugin-whale-pet" autocomplete="off" oninput="apClearPreview()">
+    <div class="zk-row">
+      <div><label>插件名称（可留空自动识别）</label><input id="apName" type="text" placeholder="如：Whale Pet" autocomplete="off"></div>
+      <div class="zk-fix" style="width:130px"><label>类型</label>
+        <select id="apKind"><option value="mcp">MCP 服务器</option><option value="agent">驾驶员</option><option value="skill">Skill</option><option value="tool">工具</option><option value="bot">BOT</option></select></div>
+    </div>
+    <div class="zk-row" style="margin-top:8px">
+      <div><label>安装源</label><select id="apInstallSource"><option value="cn">安装源 · 中国大陆镜像源</option><option value="official">安装源 · 官方源</option></select></div>
+      <div class="zk-fix" style="width:auto"><label>&nbsp;</label><button type="button" class="mini" onclick="toggleApGuide()">▾ 插件安装引导和示例</button></div>
+    </div>
+    <div id="apGuide" hidden class="zk-preview">
+      <b>示例：</b><br>
+      · 包名：<span class="mono">@scope/plugin-name</span> 或 <span class="mono">dsh-plugin-whale-pet</span><br>
+      · GitHub：<span class="mono">https://github.com/owner/repo</span> 或 <span class="mono">owner/repo</span><br>
+      · 本地：<span class="mono">C:/Users/me/plugins/my-mcp</span> 或 <span class="mono">/opt/dsh-plugins/demo</span><br>
+      · 导入后可在插件卡片点「一键配置到所有 Agent」或「选择设备 / Agent」分发。
+    </div>
+    <div class="zk-note">⚠ 请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DSH 底座，或读取和泄露你的数据。安装前请先在测试设备验证。</div>
+    <div id="apMsg" class="zk-msg"></div>
+    <div id="apPreview" class="zk-preview" hidden></div>
+    <div class="zk-actions">
+      <button type="button" onclick="closeZkDialog()">取消</button>
+      <button type="button" onclick="validatePluginForm()">校验并预览</button>
+      <button type="button" class="primary" onclick="submitAddPlugin()">安装并加入插件市场</button>
+    </div>`);
+  document.getElementById('apValue').focus();
+}
+function apOnSource() {
+  const s = document.getElementById('apSource')?.value;
+  const ph = { package: '例如 dsh-plugin-whale-pet', github: '例如 https://github.com/owner/repo', local: '例如 C:/Users/me/plugins/my-mcp' }[s] || '';
+  const el = document.getElementById('apValue'); if (el) el.placeholder = ph;
+  apClearPreview();
+}
+function toggleApGuide() {
+  const g = document.getElementById('apGuide'); if (g) g.hidden = !g.hidden;
+}
+function apClearPreview() {
+  const p = document.getElementById('apPreview'); if (p) p.hidden = true;
+  zkMsg('apMsg', '', '');
+}
+function apForm() {
+  return {
+    source: document.getElementById('apSource')?.value || 'package',
+    value: document.getElementById('apValue')?.value.trim() || '',
+    name: document.getElementById('apName')?.value.trim() || '',
+    kind: document.getElementById('apKind')?.value || 'mcp',
+    install_source: document.getElementById('apInstallSource')?.value || 'cn',
+  };
+}
+async function validatePluginForm() {
+  const body = apForm();
+  try {
+    const r = await fetch(`/api/plugins/validate${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    const pv = d.preview || {};
+    if (!d.ok) {
+      zkMsg('apMsg', '✗ ' + (d.errors || []).join('；'), 'err');
+      const box = document.getElementById('apPreview'); if (box) box.hidden = true;
+      return false;
+    }
+    zkMsg('apMsg', '✓ 校验通过' + ((d.warnings || []).length ? ' · ' + d.warnings.join('；') : ''),
+      (d.warnings || []).length ? 'warn' : 'ok');
+    const box = document.getElementById('apPreview');
+    if (box) {
+      box.hidden = false;
+      box.innerHTML = `<b>安装预览：${escapeHtml(pv.name)}</b>（${escapeHtml(pv.kind)} · ${escapeHtml(pv.key)}）<br>
+        <span class="mono">${escapeHtml(pv.install || '（无需安装命令）')}</span>`;
+    }
+    return true;
+  } catch (e) { zkMsg('apMsg', '校验异常：' + e, 'err'); return false; }
+}
+async function submitAddPlugin() {
+  const body = apForm();
+  const ok = await validatePluginForm();
+  if (!ok) return;
+  const btn = document.querySelector('#zkDialog .zk-actions .primary');
+  if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+  try {
+    const r = await fetch(`/api/plugins/market/add${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      zkMsg('apMsg', '✗ 加入市场失败：' + (d.detail || r.status), 'err');
+      return;
+    }
+    zkMsg('apMsg', '✓ ' + (d.message || '已加入插件市场'), 'ok');
+    const box = document.getElementById('apPreview');
+    if (box) {
+      box.hidden = false;
+      box.innerHTML = `<b>${escapeHtml(d.message)}</b><br>标识：<span class="mono">${escapeHtml(d.key)}</span><br>
+        <button type="button" class="mini" style="margin-top:8px" onclick="closeZkDialog();openConfigurePlugin('${escapeAttr(d.key)}')">立即配置到设备 / Agent →</button>`;
+    }
+    await loadExt();
+    xToast('✓ ' + (d.message || '插件已加入'));
+  } catch (e) { zkMsg('apMsg', '提交异常：' + e, 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = '安装并加入插件市场'; } }
+}
+
+/* ---------- 插件：一键配置到所有 Agent / 选择题式选择设备与 Agent ---------- */
+async function openConfigurePlugin(key, all = false) {
+  try {
+    const [t, pl] = await Promise.all([
+      fetch(`/api/plugins/targets${P()}`).then(r => r.json()),
+      fetch(`/api/plugins${P()}`).then(r => r.json()),
+    ]);
+    const plugin = (pl.plugins || []).find(x => x.key === key) || { name: key };
+    const devList = t.devices || [];
+    const agentList = t.agents || [];
+    const ap = t.agent_plugins || {};
+    zkDialog(all ? '⚡ 一键配置到所有 Agent' : '🧩 选择要配置到的设备与 Agent', `
+      <p class="zk-sub">目标插件：<b>${escapeHtml(plugin.name)}</b> · 选择题方式勾选，提交后展示逐项确认结果与执行反馈。</p>
+      <div class="zk-cap"><span>① 选择设备（${devList.length} 台）</span><button type="button" onclick="zkPickAll('dev',true)">全选设备</button></div>
+      ${devList.length ? `<div class="zk-pick-grid">${devList.map(d => `<label class="zk-pick">
+        <input type="checkbox" class="zk-dev" value="${escapeAttr(d.id)}" ${all ? 'checked' : ''}>
+        <span>🖥 ${escapeHtml(d.name)}<br><small>${escapeHtml(d.id)} · ${escapeHtml(d.os || 'unknown')} · ${d.online ? '● Agent 在线' : '○ 待连接'}</small></span></label>`).join('')}</div>`
+        : '<div class="zk-empty">暂无已登记设备</div>'}
+      <div class="zk-cap"><span>② 选择 Agent / BOT（${agentList.length} 个）</span><button type="button" onclick="zkPickAll('bot',true)">全选 Agent</button></div>
+      ${agentList.length ? `<div class="zk-pick-grid">${agentList.map(a => {
+        const has = (ap[a.id] || []).includes(key);
+        return `<label class="zk-pick">
+          <input type="checkbox" class="zk-bot" value="${escapeAttr(a.id)}" ${all ? 'checked' : ''}>
+          <span>${escapeHtml(a.avatar || '🤖')} ${escapeHtml(a.name)}<br><small>${escapeHtml(a.id)} · ${a.device_id ? '→ ' + escapeHtml(a.device_id) : '未绑定设备'}${has ? ' · 已配置' : ''}</small></span></label>`;
+      }).join('')}</div>` : '<div class="zk-empty">暂无 BOT/Agent；可仅配置到设备，或先到「BOT 中枢」创建 Agent</div>'}
+      <label>包路径 / 安装参数（可选，留空用插件默认命令）</label>
+      <input id="cfgPlPath" type="text" placeholder="${escapeAttr(plugin.hint || '可选：本地包绝对路径')}" autocomplete="off">
+      <div id="cfgPlConfirm" class="zk-preview">确认清单：—</div>
+      <div id="cfgPlMsg" class="zk-msg"></div>
+      <div id="cfgPlResults" class="zk-results" hidden></div>
+      <div class="zk-actions">
+        <button type="button" onclick="closeZkDialog()">取消</button>
+        <button type="button" onclick="zkPickAll('all',false)">清空选择</button>
+        <button type="button" class="primary" onclick="submitConfigurePlugin('${escapeAttr(key)}',false)">确认配置</button>
+      </div>`);
+    document.querySelectorAll('.zk-dev,.zk-bot').forEach(el => el.addEventListener('change', zkUpdateConfirm));
+    zkUpdateConfirm();
+    if (all && devList.length + agentList.length > 0) submitConfigurePlugin(key, true);
+  } catch (e) { xToast('加载配置目标失败：' + e); }
+}
+function zkPickAll(kind, on) {
+  const cls = kind === 'dev' ? '.zk-dev' : (kind === 'bot' ? '.zk-bot' : '.zk-dev,.zk-bot');
+  document.querySelectorAll(cls).forEach(el => { el.checked = !!on; });
+  zkUpdateConfirm();
+}
+function zkUpdateConfirm() {
+  const devs = Array.from(document.querySelectorAll('.zk-dev:checked')).map(x => x.value);
+  const bots = Array.from(document.querySelectorAll('.zk-bot:checked')).map(x => x.value);
+  const el = document.getElementById('cfgPlConfirm');
+  if (el) el.innerHTML = `<b>确认清单：</b>${devs.length} 台设备${devs.length ? '（' + escapeHtml(devs.join('、')) + '）' : ''} · ${bots.length} 个 Agent${bots.length ? '（' + escapeHtml(bots.join('、')) + '）' : ''}`;
+}
+async function submitConfigurePlugin(key, all) {
+  const device_ids = all ? undefined : Array.from(document.querySelectorAll('.zk-dev:checked')).map(x => x.value);
+  const bot_ids = all ? undefined : Array.from(document.querySelectorAll('.zk-bot:checked')).map(x => x.value);
+  const path = document.getElementById('cfgPlPath')?.value.trim() || '';
+  if (!all && !device_ids.length && !bot_ids.length) {
+    zkMsg('cfgPlMsg', '请至少勾选一台设备或一个 Agent', 'err'); return;
+  }
+  const btn = document.querySelector('#zkDialog .zk-actions .primary');
+  if (btn) { btn.disabled = true; btn.textContent = '配置中…'; }
+  try {
+    const body = all ? { key, path, all_devices: true, all_agents: true } : { key, path, device_ids, bot_ids };
+    const r = await fetch(`/api/plugins/configure${P()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { zkMsg('cfgPlMsg', '✗ 配置失败：' + (d.detail || r.status), 'err'); return; }
+    const s = d.summary || {};
+    zkMsg('cfgPlMsg', `✓ ${d.message}`, 'ok');
+    const box = document.getElementById('cfgPlResults');
+    if (box) {
+      box.hidden = false;
+      box.innerHTML = (d.results || []).map(x => {
+        const badge = x.status === 'ok' ? '<b class="ok">✓ 已下发</b>' : (x.status === 'skip' ? '<b class="skip">○ 跳过</b>' : '<b class="fail">✗ 失败</b>');
+        const icon = x.type === 'device' ? '🖥 设备' : '🤖 Agent';
+        const extra = x.task_id ? `任务 ${escapeHtml(x.task_id)}` : (x.reason ? escapeHtml(x.reason) : `插件清单 ${escapeHtml((x.plugins || []).join(', '))}`);
+        return `<div class="zk-res">${badge} · ${icon} ${escapeHtml(x.id)} · ${extra}</div>`;
+      }).join('') + `<div class="zk-res">汇总：设备成功 ${s.device_ok || 0} / 跳过 ${s.device_skip || 0} / 失败 ${s.device_fail || 0} · Agent 成功 ${s.agent_ok || 0}</div>`;
+    }
+    await loadExt();
+    xToast('✓ ' + d.message);
+  } catch (e) { zkMsg('cfgPlMsg', '配置异常：' + e, 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = '确认配置'; } }
+}
+async function configurePluginAll(key) {
+  await openConfigurePlugin(key, true);
 }
