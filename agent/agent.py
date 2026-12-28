@@ -80,7 +80,7 @@ class Agent:
             "os": platform.platform(), "arch": platform.machine(),
             "machine": platform.node(), "cpu": "", "cores": None, "threads": None,
             "mem_total_gb": None, "disk_total_gb": None, "gpu": "", "ip": "",
-            "agent_version": "V0.1.3",
+            "agent_version": "V0.1.4",
         }
         if psutil is not None:
             try:

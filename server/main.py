@@ -113,7 +113,7 @@ async def bot_watchdog_loop() -> None:
             pass
 
 
-app = FastAPI(title="智能体中控台", version="0.1.3", lifespan=lifespan)
+app = FastAPI(title="智能体中控台", version="0.1.4", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
@@ -537,6 +537,19 @@ def bots_create(payload: dict, password: str | None = None):
         )}
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+@app.patch("/api/bots/{bot_id}")
+def bots_update(bot_id: str, payload: dict, password: str | None = None):
+    """成员设置：绑定设备 / 模型 / 人设等（留空字段不改）。"""
+    check_auth(password)
+    p = payload or {}
+    fields = {k: (str(p[k]) if p.get(k) is not None else None)
+              for k in ("name", "persona", "model", "backup_model", "device_id", "engine", "kind")}
+    b = bot_hub.update_bot(bot_id, **fields)
+    if not b:
+        raise HTTPException(404, "BOT 不存在")
+    return {"ok": True, "bot": b}
 
 
 @app.post("/api/bots/groups")

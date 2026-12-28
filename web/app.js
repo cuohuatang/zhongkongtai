@@ -2202,7 +2202,7 @@ async function openNativeUri(vendor, did) {
 }
 
 /* ===================================================================
-   V0.1.3：右栏 BOT 工作界面（原生嫁接 dsh-bots 调度员 + DSH-Bot 群聊）
+   V0.1.4：右栏 BOT 工作界面（C 方案名册版）（原生嫁接 dsh-bots 调度员 + DSH-Bot 群聊）
    规则：你只与主BOT（调度员/总管）对话；每个 BOT 可绑定设备，
    任务经该设备的 Agent 或电脑操作引擎真实执行；看门狗自动巡检。
    =================================================================== */
@@ -2211,14 +2211,178 @@ let botRequireApproval = false;  // dsh-bots：默认直接执行
 let botCache = { bots: [], groups: [] };
 let botGroupId = '';
 let botTasksLoaded = false;
+let botAttachFiles = [];         // ＋文件 附件托盘
+
+function botToggleRoster() {
+  const shell = document.getElementById('botShell');
+  const on = shell.classList.toggle('collapsed');
+  document.getElementById('botRosterToggle').textContent = on ? '☰' : '⇤';
+}
+
+/* C 方案名册：Chief 主卡 + DSH Agent 入口 + BOT 成员（分组） + 群聊 */
+function botRenderRoster() {
+  const body = document.getElementById('botRosterBody');
+  if (!body) return;
+  const bots = botCache.bots || [], groups = botCache.groups || [];
+  const color = s => ['#e8663c','#e0426e','#3b6ee0','#a05a2c','#d04a18','#e0429e','#2c9e6e','#7a5ae0'][ (s||'').length % 8 ];
+  const kindTag = { leader: '主管', reviewer: '评审', worker: '成员' };
+  const members = bots.map(b => `
+    <div class="bot-item" title="${escapeHtml(b.persona || '')}" onclick="botMention('${b.id}')">
+      <span class="bd" style="background:${color(b.name)}">${b.kind === 'leader' ? '⭐' : '●'}</span>
+      <div><div class="bn">${b.avatar} ${escapeHtml(b.name)} ${b.kind && kindTag[b.kind] ? `<i class="bk">${kindTag[b.kind]}</i>` : ''}</div>
+      <div class="bs">${b.device_id ? `→ ${escapeHtml(b.device_id)} · ${b.engine === 'computer_use' ? '电脑操作' : 'Agent'}` : '中控台本机'}</div></div>
+    </div>`).join('');
+  const gitems = groups.map(g => `
+    <div class="bot-item" onclick="botOpenGroup('${g.id}')">
+      <span class="bd" style="background:#3a3f52">👥</span>
+      <div><div class="bn">${escapeHtml(g.name || '未命名群')}</div>
+      <div class="bs">${(g.members || []).length} 人 · Leader 统筹</div></div>
+    </div>`).join('');
+  body.innerHTML = `
+    <div class="br-chief" onclick="botSwitchMode('dispatcher')">
+      <div class="av">🐟</div><b>Chief</b><br><span>调度员 · Chief of Staff ⭐</span>
+    </div>
+    <div class="bot-item" onclick="botSwitchMode('chat')">
+      <span class="bd" style="background:#3a3f52">🛠</span>
+      <div><div class="bn">DSH Agent</div><div class="bs">原生对话 · MCP</div></div>
+    </div>
+    <div class="grp">BOT 成员 · ${bots.length}</div>
+    ${members || '<div class="bs" style="padding:4px 6px">还没有 BOT，点右上 ＋ 添加</div>'}
+    <div class="grp">群聊 · ${groups.length}</div>
+    ${gitems || '<div class="bs" style="padding:4px 6px">还没有群</div>'}`;
+}
+
+function botMention(id) {
+  const b = (botCache.bots || []).find(x => x.id === id);
+  if (!b) return;
+  const ta = document.getElementById('botText');
+  if (botMode !== 'group') botSwitchMode('dispatcher');
+  ta.value = (ta.value || '') + `@${b.name} `;
+  ta.focus();
+}
+
+function botOpenGroup(gid) {
+  botSwitchMode('group');
+  const sel = document.getElementById('botGroupSel');
+  if (sel) { sel.value = gid; botGroupId = gid; botLoadGroup(); }
+}
+
+/* @ 对象：群聊 = 本条发给；调度员 = @ 成员插入输入框 */
+function botAtMenu() {
+  const bots = botCache.bots || [];
+  const rows = bots.map(b => `<button class="mini" style="display:block;width:100%;text-align:left;margin-bottom:6px"
+    onclick="botPickAt('${b.id}')">${b.avatar} ${escapeHtml(b.name)}${b.device_id ? `（→ ${escapeHtml(b.device_id)}）` : ''}</button>`).join('')
+    || '<p class="cfg-tip">还没有 BOT。</p>';
+  showNativeModal('@ 对象', rows + `<p class="cfg-tip">群聊模式：选中的作为「本条发给」；调度员模式：自动插入 @ 到输入框（最终仍由调度员分派）。</p>`);
+}
+function botPickAt(id) {
+  const b = (botCache.bots || []).find(x => x.id === id);
+  document.getElementById('nativeModal').hidden = true;
+  if (!b) return;
+  if (botMode === 'group') {
+    const sel = document.getElementById('botSendTo');
+    if (sel) sel.value = id;
+    xToast('本条发给：' + b.name);
+  } else botMention(id);
+}
+
+/* ＋文件：附件托盘（发送时随目标文字下发） */
+function botPickFiles() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.multiple = true;
+  inp.onchange = () => { botAttachFiles = botAttachFiles.concat([...inp.files]); botRenderAttach(); };
+  inp.click();
+}
+function botRenderAttach() {
+  const tray = document.getElementById('botAttachTray');
+  if (!tray) return;
+  tray.hidden = !botAttachFiles.length;
+  tray.innerHTML = botAttachFiles.map((f, i) =>
+    `<span class="chip">📎 ${escapeHtml(f.name)} <b onclick="botRemoveFile(${i})" style="cursor:pointer">×</b></span>`).join('');
+}
+function botRemoveFile(i) { botAttachFiles.splice(i, 1); botRenderAttach(); }
+
+/* 🧩 技能/MCP：读取插件目录 */
+async function botSkillsPop() {
+  let rows = '';
+  try {
+    const d = await (await fetch(`/api/plugins${P()}`)).json();
+    rows = (d.plugins || d.catalog || []).map(p => `
+      <div class="cfg-line"><label>${escapeHtml(p.name || p.id || '')}</label>
+      <span class="cfg-hint">${escapeHtml((p.desc || p.description || '')).slice(0, 80)} · ${escapeHtml(p.kind || '')}</span></div>`).join('')
+      || '<p class="cfg-tip">插件目录为空。</p>';
+  } catch (e) { rows = '<p class="cfg-tip">插件目录加载失败。</p>'; }
+  showNativeModal('🧩 技能 / MCP', rows + '<p class="cfg-tip">在设置中心可部署新插件；BOT 执行时会自动调用已部署技能。</p>');
+}
+
+/* ⏰ 定时任务：看门狗自动巡检 + 当前任务状态 */
+async function botSchedulePop() {
+  let tasks = [];
+  try { tasks = (await (await fetch(`/api/bots/tasks${P()}`)).json()).tasks || []; } catch (e) {}
+  const rows = tasks.slice(0, 10).map(t => `<div class="cfg-line"><label>${t.no}</label>
+    <span class="cfg-hint">${escapeHtml(t.objective).slice(0, 60)} · ${t.state}${t.device_id ? ' → ' + escapeHtml(t.device_id) : ''}</span></div>`).join('')
+    || '<p class="cfg-tip">暂无任务。</p>';
+  showNativeModal('⏰ 定时任务（看门狗自动巡检）', `
+    <p class="cfg-tip">dsh-bots 原生看门狗每 5 分钟自动巡检：催办卡住任务、重试失败任务、跟进汇报——这就是 BOT 团队的定时任务引擎。</p>
+    ${rows}
+    <div class="cfg-line"><label>看门狗</label>
+      <span class="cfg-hint">设置中心 → BOT 团队 → 看门狗开关与间隔</span></div>`);
+}
+
+/* 🔗 绑定设备 / ✦ 模型：成员设置（PATCH /api/bots/{id}） */
+function botBindPop() { botMemberPop(true, false); }
+function botModelPop() { botMemberPop(false, true); }
+function botMemberPop(showDev, showModel) {
+  const bots = botCache.bots || [];
+  if (!bots.length) { xToast('还没有 BOT'); return; }
+  const devOpts = b => ['<option value="">不绑定设备（中控台本机）</option>']
+    .concat(state.devices.map(d => `<option value="${escapeHtml(d.id)}"${b.device_id === d.id ? ' selected' : ''}>${escapeHtml(d.id)} · ${escapeHtml(d.name || '')}</option>`)).join('');
+  const modelOpts = b => ['<option value="">跟随当前主模型</option>']
+    .concat((modelHub.all_models || []).map(m => `<option value="${escapeHtml(m)}"${b.model === m ? ' selected' : ''}>${m === modelHub.active_model ? '★ 主 ' : ''}${m === modelHub.fallback_model ? '☆ 备 ' : ''}${escapeHtml(m)}</option>`)).join('');
+  const rows = bots.map(b => `
+    <div class="cfg-line"><label>${b.avatar} ${escapeHtml(b.name)}</label>
+      ${showDev ? `<select id="bmDev_${b.id}">${devOpts(b)}</select>` : ''}
+      ${showModel ? `<select id="bmModel_${b.id}">${modelOpts(b)}</select>` : ''}
+    </div>`).join('');
+  showNativeModal(showDev ? '🔗 绑定设备' : '✦ 成员模型',
+    rows + `<p class="cfg-tip">绑定设备的 BOT，任务由该设备 Agent / 电脑操作引擎真实执行；模型改动即时生效。</p>
+    <button class="primary" onclick="botMemberSave(${showDev},${showModel})">保存</button>`);
+}
+async function botMemberSave(showDev, showModel) {
+  for (const b of botCache.bots || []) {
+    const body = {};
+    if (showDev) body.device_id = (document.getElementById(`bmDev_${b.id}`) || {}).value;
+    if (showModel) body.model = (document.getElementById(`bmModel_${b.id}`) || {}).value;
+    if (!Object.keys(body).length) continue;
+    try { await fetch(`/api/bots/${b.id}${P()}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) {}
+  }
+  document.getElementById('nativeModal').hidden = true;
+  xToast('成员设置已保存');
+  botLoadOverview(); if (botMode === 'dispatcher') botRenderWelcome(); else botRenderRoster();
+}
+
+/* 🎤 语音输入（浏览器原生语音识别） */
+let botVoiceRec = null;
+function botVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { xToast('当前浏览器不支持语音输入'); return; }
+  if (botVoiceRec) { botVoiceRec.stop(); botVoiceRec = null; document.getElementById('botVoiceChip').textContent = '🎤'; return; }
+  const rec = new SR();
+  rec.lang = 'zh-CN'; rec.interimResults = false;
+  rec.onresult = e => { const t = document.getElementById('botText'); t.value = (t.value || '') + e.results[0][0].transcript; };
+  rec.onend = () => { botVoiceRec = null; const c = document.getElementById('botVoiceChip'); if (c) c.textContent = '🎤'; };
+  rec.onerror = () => { xToast('语音识别失败'); };
+  botVoiceRec = rec;
+  document.getElementById('botVoiceChip').textContent = '⏺';
+  rec.start();
+}
 
 function botSwitchMode(m) {
   botMode = m;
   for (const [id, on] of [['dmChat', m === 'chat'], ['dmDispatch', m === 'dispatcher'], ['dmGroup', m === 'group']]) {
     const el = document.getElementById(id); if (el) el.classList.toggle('on', !!on);
   }
-  const modeSel = document.getElementById('botModeSel'); if (modeSel) modeSel.value = m;
-  const isBot = m !== 'chat';
+  const modeSel = document.getElementById('botModeSel'); if (modeSel) modeSel.value = m;  const isBot = m !== 'chat';
   document.getElementById('view-bot').hidden = !isBot;
   document.getElementById('view-chat').hidden = isBot;
   document.getElementById('botGroupSel').hidden = m !== 'group';
@@ -2240,6 +2404,7 @@ async function botLoadOverview() {
     botCache = d;
     botFillDeviceSelectors();
     botFillGroupSelector();
+    botRenderRoster();
     const s = d.bots.length, g = d.groups.length;
     const bound = d.bots.filter(b => b.device_id).length;
     document.getElementById('botSummaryTag').textContent = `${s} BOT · ${g} 群 · 绑定设备 ${bound} 台`;
@@ -2247,11 +2412,6 @@ async function botLoadOverview() {
 }
 
 function botFillDeviceSelectors() {
-  const dev = document.getElementById('botDevSel');
-  if (!dev) return;
-  const opts = ['<option value="">不绑定设备（中控台本机）</option>']
-    .concat(state.devices.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.id)} · ${escapeHtml(d.name || d.os || '')}</option>`));
-  dev.innerHTML = opts.join('');
   const sel = document.getElementById('botSendTo');
   if (sel) sel.innerHTML = '<option value="">本条发给：自动选人</option>'
     .concat(botCache.bots.map(b => `<option value="${b.id}">${b.avatar} ${escapeHtml(b.name)}</option>`));
@@ -2277,9 +2437,10 @@ function botRenderWelcome() {
 
 async function botSend() {
   const ta = document.getElementById('botText');
-  const text = (ta.value || '').trim();
-  if (!text) return;
-  ta.value = '';
+  let text = (ta.value || '').trim();
+  if (!text && !botAttachFiles.length) return;
+  if (botAttachFiles.length) text = `${text}\n[附件: ${botAttachFiles.map(f => f.name).join('、')}]`.trim();
+  ta.value = ''; botAttachFiles = []; botRenderAttach();
   const list = document.getElementById('botChatList');
   if (botMode === 'dispatcher') {
     botMsg(list, 'user', text, '🧑 你');

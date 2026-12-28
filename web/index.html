@@ -352,7 +352,7 @@
         <!-- 方案 C 右侧：实时外观预览 + 诊断日志 -->
         <aside class="c-side">
           <h4>实时外观预览</h4>
-          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.3</span></div>
+          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.4</span></div>
             <div class="mc"><div class="ms"><i></i><i></i><i></i></div><div class="mm"><i></i><i></i><i></i><i></i></div></div></div>
           <h4 style="margin-top:16px">配置诊断</h4>
           <div class="c-diag" id="diagBox">检测中…</div>
@@ -452,31 +452,52 @@
     <div class="chat-wrap" id="view-bot" hidden>
       <div class="chat-head"><span id="botViewTitle">🤖 BOT 团队 · 只跟主BOT（调度员）聊</span>
         <span class="chat-sub" id="botViewSub">调度员拆解需求 → 分派对口 BOT → 跟进汇报 · 看门狗 5 分钟巡检</span>
-        <button class="chip" id="botManageBtn" title="BOT 管理" onclick="botPop('manage')">⚙ BOT</button></div>
-      <div class="bot-toolbar">
-        <select id="botModeSel" onchange="botSwitchMode(this.value)" title="协作形态">
-          <option value="dispatcher">调度员 · 单线派活</option>
-          <option value="group">群聊 · Leader 协作</option>
-        </select>
-        <select id="botGroupSel" hidden onchange="botLoadGroup()"></select>
-        <select id="botSendTo" hidden title="本条发给（DSH-Bot 原生规则：空 = 自动选人）"></select>
-        <button class="chip" onclick="botNewGroup()" hidden id="botGroupNew">✚ 建群</button>
-        <span class="bot-summary" id="botSummaryTag">—</span>
-      </div>
-      <div class="chat-list" id="botChatList"></div>
-      <div class="bot-quick" id="botQuickBox" hidden></div>
-      <div class="dsh-composer" id="botComposer">
-        <textarea id="botText" class="cinput" rows="2" placeholder="把要做的事告诉主BOT，例如：「整理本周 5 台设备的报告并生成网页」"
-          onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();botSend()}"></textarea>
-        <div class="ctools">
-          <button class="chip" title="新建 BOT" onclick="botPop('create')">✚ BOT</button>
-          <button class="chip" title="BOT 任务看板" onclick="botLoadTasks(true)">⊟ 任务</button>
-          <button class="chip" id="botApproveChip" title="分派到设备是否需人工批准" onclick="botToggleApproval()">🛡 直接执行</button>
-          <button class="chip" title="BOT 团队导出（不含密钥）" onclick="botExport()">⇩</button>
-          <span class="chat-dev-wrap" title="绑定目标设备（新建 BOT 时生效）"><select id="botDevSel"></select></span>
-          <button class="chat-send" onclick="botSend()" title="发送">➤</button>
+        <button class="chip" id="botRosterToggle" title="展开/收起 BOT 名册" onclick="botToggleRoster()">☰</button></div>
+      <div class="bot-shell" id="botShell">
+        <aside class="bot-roster" id="botRoster">
+          <div class="br-hd"><b>🤖 BOT 名册</b>
+            <span class="br-acts">
+              <button title="任务看板/历史" onclick="botLoadTasks(true)">🕘</button>
+              <button title="新建 BOT" onclick="botPop('create')">＋</button>
+              <button title="BOT 管理" onclick="botPop('manage')">⚙</button>
+            </span></div>
+          <div class="br-body" id="botRosterBody"></div>
+          <div class="br-ft"><span class="chip" onclick="botExport()">⇩ 导出团队</span><span class="chip" onclick="botImport()">⇧ 导入</span></div>
+        </aside>
+        <div class="bot-main">
+          <div class="bot-toolbar">
+            <select id="botModeSel" onchange="botSwitchMode(this.value)" title="协作形态">
+              <option value="dispatcher">调度员 · 单线派活</option>
+              <option value="group">群聊 · Leader 协作</option>
+            </select>
+            <select id="botGroupSel" hidden onchange="botLoadGroup()"></select>
+            <select id="botSendTo" hidden title="本条发给（DSH-Bot 原生规则：空 = 自动选人）"></select>
+            <button class="chip" onclick="botNewGroup()" hidden id="botGroupNew">✚ 建群</button>
+            <span class="bot-summary" id="botSummaryTag">—</span>
+          </div>
+          <div class="chat-list" id="botChatList"></div>
+          <div class="bot-quick" id="botQuickBox" hidden></div>
+          <div class="dsh-composer" id="botComposer">
+            <div class="bot-fnrow">
+              <button class="chip hl" title="新建 BOT" onclick="botPop('create')">✚ BOT</button>
+              <button class="chip hl" id="botAtChip" title="本条发给谁（群聊选人；调度员 @ 成员）" onclick="botAtMenu()">@ 对象 ▾</button>
+              <button class="chip hl" title="给成员绑定目标设备" onclick="botBindPop()">🔗 绑定设备</button>
+              <button class="chip hl" title="定时任务：看门狗自动巡检与跟进" onclick="botSchedulePop()">⏰ 定时任务</button>
+            </div>
+            <textarea id="botText" class="cinput" rows="2" placeholder="把要做的事告诉主BOT，例如：「整理本周 5 台设备的报告并生成网页」"
+              onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();botSend()}"></textarea>
+            <div class="bot-attach" id="botAttachTray" hidden></div>
+            <div class="bot-intools">
+              <button class="chip" title="添加文件" onclick="botPickFiles()">＋ 文件</button>
+              <button class="chip" title="技能 / MCP 插件" onclick="botSkillsPop()">🧩 技能/MCP</button>
+              <button class="chip" id="botApproveChip" title="分派到设备是否需人工批准" onclick="botToggleApproval()">🛡 直接执行</button>
+              <button class="chip" id="botVoiceChip" title="语音输入" onclick="botVoice()">🎤</button>
+              <button class="chip hl" id="botModelChip" title="成员模型 / 绑定设置" onclick="botModelPop()">✦ 模型 ▾</button>
+              <button class="chat-send" onclick="botSend()" title="发送">➤</button>
+            </div>
+            <div class="chint">每个 BOT 可绑定一台设备：任务由该设备的 Agent 或电脑操作引擎真实执行（dsh-bots / DSH-Bot 原生嫁接）</div>
+          </div>
         </div>
-        <div class="chint">每个 BOT 可绑定一台设备：任务由该设备的 Agent 或电脑操作引擎真实执行（dsh-bots / DSH-Bot 原生嫁接）</div>
       </div>
     </div>
     <div class="chat-wrap" id="view-chat" hidden>
