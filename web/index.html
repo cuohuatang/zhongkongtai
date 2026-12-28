@@ -3,15 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>智能体中控台 · DSH-Go 双栏版</title>
+<title>章鱼中控台 · DSH-Go 双栏版</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/static/logo.png">
 <meta name="theme-color" content="#4d6bfe">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
-  <div class="brand">⚡ 智能体中控台 <span class="ver" id="verBadge">—</span></div>
+  <div class="brand"><img src="/static/logo.png" style="width:20px;height:20px;border-radius:6px;vertical-align:-4px"> 章鱼中控台 <span class="ver" id="verBadge">—</span></div>
   <div class="upd-banner" id="updBanner" onclick="startUpdate()" hidden>🔄 有新版本 <b id="updVer"></b> · 点击在线更新</div>
   <div class="upd-progress" id="updProgress" hidden><div class="upd-bar"><div class="upd-fill" id="updFill"></div></div><div class="upd-text" id="updText">0%</div></div>
   <div class="hdviews" id="hdviews">
@@ -363,7 +364,7 @@
         <!-- 方案 C 右侧：实时外观预览 + 诊断日志 -->
         <aside class="c-side">
           <h4>实时外观预览</h4>
-          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.5</span></div>
+          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 章鱼中控台 <span>V0.1.5</span></div>
             <div class="mc"><div class="ms"><i></i><i></i><i></i></div><div class="mm"><i></i><i></i><i></i><i></i></div></div></div>
           <h4 style="margin-top:16px">配置诊断</h4>
           <div class="c-diag" id="diagBox">检测中…</div>
@@ -564,7 +565,7 @@
     <div class="upd-pct" id="updPct">0%</div>
     <div class="upd-track"><div class="upd-track-fill" id="updTrackFill"></div></div>
     <div class="upd-msg" id="updCardMsg">正在连接更新服务…</div>
-    <div class="upd-card-foot"><span id="updCardVer">智能体中控台</span>
+    <div class="upd-card-foot"><span id="updCardVer">章鱼中控台</span>
       <button id="updCardBtn" onclick="closeUpdateOverlay()" hidden>关闭</button>
     </div>
   </div>

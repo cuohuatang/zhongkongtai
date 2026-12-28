@@ -1,4 +1,4 @@
-// 智能体中控台 × DSH-Go 嫁接模块
+// 章鱼中控台 × DSH-Go 嫁接模块
 // 把中控台 FastAPI 后端（设备 / 任务 / DSH Agent 对话）接进 DSH-Go 的 Flutter
 // 界面与主题体系，手机端可直接在 DSH-Go 原生聊天壳里下发指令控制 5 台电脑。
 library;
@@ -198,7 +198,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> with SingleTickerProvider
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('智能体中控台 V0.1.5'),
+        title: const Text('章鱼中控台 V0.1.5'),
         actions: [
           IconButton(onPressed: _editServer, tooltip: '服务器设置', icon: const Icon(Icons.settings_ethernet)),
         ],

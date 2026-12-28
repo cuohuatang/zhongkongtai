@@ -1,4 +1,4 @@
-"""智能体中控台 V0.01 —— 后端入口。
+"""章鱼中控台 V0.01 —— 后端入口。
 
 启动：
     python -m server.main
@@ -61,7 +61,7 @@ def dsh_prompt(task: Task) -> str:
     else:
         target = f"目标电脑 id={task.device_id}（已降低权限或无直连信息）"
     parts = [
-        "你是「智能体中控台」的 DSH 执行智能体。请完成以下任务并简要汇报结果：",
+        "你是「章鱼中控台」的 DSH 执行智能体。请完成以下任务并简要汇报结果：",
         f"任务名称：{task.title}",
         target,
     ]
@@ -113,7 +113,7 @@ async def bot_watchdog_loop() -> None:
             pass
 
 
-app = FastAPI(title="智能体中控台", version="0.1.5", lifespan=lifespan)
+app = FastAPI(title="章鱼中控台", version="0.1.5", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 

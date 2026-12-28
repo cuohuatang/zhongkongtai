@@ -124,7 +124,7 @@ android {
         manifestPlaceholders["appLabel"] = when {
             runBuild -> "DSH Run"
             sideBuild -> "DSH Go 测试"
-            else -> "智能体中控台"
+            else -> "章鱼中控台"
         }
         // java.nio.file (symlinks while unpacking the rootfs) needs API 26.
         minSdk = 26

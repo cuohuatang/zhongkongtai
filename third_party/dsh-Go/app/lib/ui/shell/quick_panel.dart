@@ -40,7 +40,7 @@ extension DrawerDestinationLook on DrawerDestination {
     DrawerDestination.settings => l10n.commonSettings,
     DrawerDestination.settingsSearch => l10n.searchSettingsHint,
     DrawerDestination.features => l10n.hubSettingsAllFeatures,
-    DrawerDestination.console => '智能体中控台',
+    DrawerDestination.console => '章鱼中控台',
   };
 }
 

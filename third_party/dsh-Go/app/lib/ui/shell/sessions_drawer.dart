@@ -1254,7 +1254,7 @@ class IdentityBar extends ConsumerWidget {
           const SizedBox(width: 8),
           _RoundButton(icon: AppIcons.allFeatures, tooltip: l10n.hubSettingsAllFeatures, onTap: onFeatures),
           const SizedBox(width: 8),
-          _RoundButton(icon: Icons.dashboard_customize, tooltip: '智能体中控台', onTap: onConsole),
+          _RoundButton(icon: Icons.dashboard_customize, tooltip: '章鱼中控台', onTap: onConsole),
           const SizedBox(width: 8),
           _RoundButton(
             icon: AppIcons.settings,

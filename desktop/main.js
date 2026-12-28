@@ -15,7 +15,8 @@ if (fs.existsSync(urlFile)) {
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 900, minHeight: 600,
-    title: '智能体中控台',
+    title: '章鱼中控台',
+    icon: path.join(__dirname, 'build', 'icon.ico'),
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   });
   win.loadURL(target);
