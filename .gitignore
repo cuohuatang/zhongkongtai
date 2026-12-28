@@ -52,4 +52,7 @@ third_party/dsh-Go/app/android/app/build/
 third_party/DS-Bot-feicraft/app/node_modules/
 third_party/DS-Bot-feicraft/.ds-bot-runtime/
 data/dsbot-home/
+data/dsbot-hosts/
+data/console_mcp_calls.jsonl
+plugins/console-bridge/node_modules/
 *.hprof

@@ -8,18 +8,20 @@
 <link rel="icon" href="/static/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/logo.png">
 <meta name="theme-color" content="#4d6bfe">
-<link rel="stylesheet" href="/static/style.css?v=0.1.7">
+<link rel="stylesheet" href="/static/style.css?v=0.1.8">
 </head>
 <body>
 <header>
   <div class="brand"><img src="/static/logo.png" style="width:20px;height:20px;border-radius:6px;vertical-align:-4px"> 章鱼中控台 <span class="ver" id="verBadge">—</span></div>
   <div class="upd-banner" id="updBanner" onclick="startUpdate()" hidden>🔄 有新版本 <b id="updVer"></b> · 点击在线更新</div>
   <div class="upd-progress" id="updProgress" hidden><div class="upd-bar"><div class="upd-fill" id="updFill"></div></div><div class="upd-text" id="updText">0%</div></div>
+  <button class="pane-toggle left" id="toggleLeft" onclick="toggleLeftPane()" title="展开左栏 / 收起左栏">⇤</button>
   <div class="hdviews" id="hdviews">
     <button class="hdv active" data-view="wall" onclick="switchView('wall')" title="桌面墙">🖥 桌面墙</button>
     <button class="hdv" data-view="deck" onclick="switchView('deck')" title="数据看板">📊 数据看板</button>
   </div>
   <span class="hdsp"></span>
+  <button class="zk-host-badge" id="zkHostBadge" onclick="openSettings('dsbot_hosts')" title="DSH Host 角色池（方案 A 增量）">🐙 Host —</button>
   <div class="cloud-ind" id="cloudInd" hidden onclick="openSettings('cloud')" title="当前云服务器连接"></div>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
   <button class="mic" id="micBtn" onclick="toggleVoice()" title="语音输入">🎙</button>
@@ -354,6 +356,30 @@
             <div id="diagPanel" class="cfg-list"></div>
           </section>
 
+          <!-- 21 DSH Host 编排（方案 A 增量：只增不减，原生多 Host 角色池） -->
+          <section class="cfg-sec" data-pg="dsbot_hosts">
+            <h3>🐙 DSH Host 编排 · 原生多宿主</h3>
+            <p class="cfg-tip">源码优先、不重写：每个角色均 fork DS-Bot 原生 host.mjs，独立 DSH_HOME / 端口 / token；原 /dsbot/ 主入口与全部既有设置保持不变。</p>
+            <div class="cfg-line"><label>角色池状态</label>
+              <div id="zkHostRows" class="zk-host-rows">检测中…</div>
+            </div>
+            <div class="cfg-line"><label>中控台 MCP</label>
+              <span id="zkMcpInfo" class="cfg-hint">/api/console-mcp · 待检测</span>
+              <button class="mini" onclick="loadHostPanel()">刷新</button>
+              <button class="mini" onclick="copyText(location.origin + '/api/console-mcp')">复制地址</button>
+            </div>
+            <div class="cfg-line"><label>右栏 Host</label>
+              <span id="zkCurrentHost" class="cfg-hint">chief（原 /dsbot/ 入口）</span>
+              <button class="mini" onclick="zkSwitchHost('chief')">切回 chief</button>
+            </div>
+            <div class="cfg-line"><label>DS-Bot 侧栏插件</label>
+              <span id="zkPluginState" class="cfg-hint">console-bridge · 待用户在 DS-Bot 活动窗口批准</span>
+              <button class="mini" onclick="zkApproveBridge()">尝试批准</button>
+              <button class="mini" onclick="window.open('/dsbot/','_blank')">新窗口打开 DS-Bot 批准</button>
+            </div>
+            <div id="zkBridgeInfo" class="cfg-list"></div>
+          </section>
+
           <div class="drawer-foot">
             <button class="primary" onclick="saveSettings()">保存设置</button>
             <span id="saveMsg" class="save-msg"></span>
@@ -374,6 +400,7 @@
 
 <main class="shell" id="shell">
   <div class="left-pane">
+  <button class="lp-collapse" id="lpCollapse" onclick="toggleLeftPane()" title="收起左栏">⇤</button>
   <section class="stats">
     <div class="stat"><b id="sTotal">0</b><small>设备总数</small></div>
     <div class="stat"><b id="sOnline" style="color:var(--green)">0</b><small>在线</small></div>
@@ -440,6 +467,11 @@
   <footer>
     底座：DSH-Go (DeepSeek Harness) · 电脑操作引擎：Cua Driver / Playwright MCP（免费开源） · 远控：CrossDesk MCP / Freefall · 开机：微联云开机卡 · 组网：Tailscale / 自建中继 / SSH 隧道
   </footer>
+  </div>
+
+  <div class="left-rail" id="leftRail">
+    <button class="lp-expand" onclick="toggleLeftPane()" title="展开左栏">⇥</button>
+    <span class="lp-rail-label">左栏</span>
   </div>
 
   <div class="splitter" id="xSplit" title="拖动调整右侧栏宽度"></div>
@@ -600,6 +632,6 @@
     <div class="hw-dialog-body" id="zkDialogBody"></div>
   </div>
 </div>
-<script src="/static/app.js?v=0.1.7"></script>
+<script src="/static/app.js?v=0.1.8"></script>
 </body>
 </html>

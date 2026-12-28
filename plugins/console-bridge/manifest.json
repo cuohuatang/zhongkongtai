@@ -1,0 +1,7 @@
+{
+  "id": "console-bridge",
+  "name": "章鱼中控台 · Host 编排",
+  "version": "0.1.7",
+  "entry": "./index.js",
+  "inject": ["react"]
+}

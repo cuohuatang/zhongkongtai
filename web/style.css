@@ -957,3 +957,45 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
 @media(max-width:760px){
   #dsbotFrame{min-width:0;width:100%;height:100%}
 }
+
+/* ===== 方案 A 增量：DSH Host 角色池徽标与编排分区（只增不减） ===== */
+.zk-host-badge{border:1px solid var(--line,rgba(255,255,255,.14));background:rgba(77,107,254,.12);
+  color:var(--txt,#e8ecf8);border-radius:999px;padding:5px 11px;font-size:12px;cursor:pointer;
+  white-space:nowrap;transition:border-color .15s,background .15s}
+.zk-host-badge:hover{border-color:#6d8cff;background:rgba(77,107,254,.22)}
+.zk-host-rows{display:flex;flex-direction:column;gap:7px;width:100%}
+.zk-host-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:8px 10px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:9px;
+  background:rgba(127,145,200,.06)}
+.zk-host-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.zk-host-meta b{display:flex;align-items:center;gap:5px}
+.zk-host-desc{color:var(--muted,#96a2c0);font-size:11.5px}
+.zk-host-path{font-family:ui-monospace,SFMono-Regular,monospace;font-size:10.5px;color:var(--muted,#96a2c0)}
+.zk-host-ops{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.zk-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#e25c6b}
+.zk-dot.on{background:#3ddc97;box-shadow:0 0 6px rgba(61,220,151,.5)}
+.zk-host-state{font-size:11px;color:#e25c6b}
+.zk-host-state.on{color:#3ddc97}
+
+/* ===== V0.1.8 增量：左栏展开/收起图标（只增不减，不影响既有右栏逻辑） ===== */
+header .pane-toggle.left{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.12);color:var(--tx);font-size:15px;font-weight:800}
+header .pane-toggle.left.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.lp-collapse{position:absolute;top:10px;right:10px;z-index:6;width:26px;height:26px;border-radius:7px;
+  border:1px solid var(--blue-line);background:var(--blue-soft);color:#c5d1ff;font-size:13px;font-weight:800;
+  cursor:pointer;display:grid;place-items:center;line-height:1}
+.lp-collapse:hover{background:var(--blue);color:#fff}
+.left-pane{position:relative}
+.left-rail{display:none;flex:0 0 44px;width:44px;align-items:center;justify-content:center;flex-direction:column;gap:10px;
+  border-right:1px solid var(--blue-line);background:rgba(14,21,38,.5)}
+.lp-expand{width:28px;height:28px;border-radius:7px;border:1px solid var(--blue-line);background:var(--blue-soft);
+  color:#c5d1ff;font-size:14px;font-weight:800;cursor:pointer;display:grid;place-items:center}
+.lp-expand:hover{background:var(--blue);color:#fff}
+.lp-rail-label{writing-mode:vertical-rl;font-size:11px;color:var(--mut);letter-spacing:2px}
+main.shell.left-collapsed .left-pane{display:none}
+main.shell.left-collapsed .left-rail{display:flex}
+main.shell.left-collapsed.expanded .left-rail{display:none}
+@media(max-width:900px){
+  header .pane-toggle.left{display:none}
+  .lp-collapse{display:none}
+  main.shell.left-collapsed .left-rail{display:none}
+}

@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import re
@@ -32,6 +34,18 @@ _LOCK = asyncio.Lock()
 HOP_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "keep-alive",
                "upgrade", "proxy-authenticate", "proxy-authorization", "te", "trailer",
                "content-encoding", "origin", "referer"}
+
+
+def _host_cookie_name(base: str) -> str:
+    """对齐原生 app/src/frame-navigation.mjs:hostAuthCookieName 的 Cookie 命名。
+
+    HTTP 用 url.host（含端口），HTTPS 用 url.origin；不同 Host 端口得到不同 Cookie 名，
+    因此多角色 Host 在同一浏览器 origin 下可以各自独立鉴权、互不串号。
+    """
+    u = urlparse(base or "")
+    authority = u.netloc if u.scheme == "http" else u.origin
+    digest = hashlib.sha256(authority.encode("utf-8")).digest()
+    return "dsh-auth-" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
 def state() -> dict:
@@ -152,26 +166,45 @@ def dsbot_root_redirect():
 
 @router.api_route("/api/ui-plugins/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
 async def dsbot_ui_plugins_alias(path: str, request: Request):
-    """DS-Bot 原生前端使用根路径 /api/ui-plugins/*，在此同源映射到原生 Host。"""
-    return await dsbot_proxy("api/ui-plugins/" + path, request)
+    """DS-Bot 原生前端使用根路径 /api/ui-plugins/*，在此同源映射到对应原生 Host。
+
+    多 Host 角色池下按 Referer 中的 /dsbot/hosts/<role>/ 分发，保证每个角色都能
+    加载自己 <DSH_HOME>/ui-plugins/ 下的原生插件；无角色来源时保持 chief 原行为。
+    """
+    target_state = _STATE
+    ref = request.headers.get("referer", "")
+    m = re.search(r"/dsbot/hosts/([a-z][a-z0-9-]{0,23})/", ref)
+    if m:
+        from . import dsbot_fleet
+        host = dsbot_fleet.get(m.group(1))
+        if host and host.state.get("ready"):
+            target_state = host.state
+    return await proxy_to(target_state, "api/ui-plugins/" + path, request,
+                          prefix="/dsbot" if target_state is _STATE else f"/dsbot/hosts/{m.group(1)}")
 
 
 @router.api_route("/dsbot/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
 async def dsbot_proxy(path: str, request: Request):
     """同源代理 DS-Bot 原生静态页面、API 与事件流；自动携带 Host 访问 token。"""
-    if not available():
-        s = state()
+    return await proxy_to(_STATE, path, request, "/dsbot")
+
+
+async def proxy_to(host_state: dict, path: str, request: Request, prefix: str = "/dsbot"):
+    """通用原生 Host 同源代理（方案 A 多 Host 角色池复用；chief 行为保持不变）。"""
+    if not (host_state.get("ready") and host_state.get("base")):
         return Response(
-            content=f"DS-Bot 原生服务尚未就绪：{s.get('error') or '正在启动…'}",
+            content=f"DS-Bot 原生服务尚未就绪：{host_state.get('error') or '正在启动…'}",
             status_code=503, media_type="text/plain; charset=utf-8",
         )
+    base = host_state["base"]
     q = dict(parse_qsl(request.url.query, keep_blank_values=True))
-    # Host 仅在「无鉴权 Cookie」时用一次性 token 签发 dsh-auth-* Cookie；
-    # 已有 Cookie 时再带 token 会触发重复 303，因此只在首访补 token。
-    has_auth_cookie = any(k.startswith("dsh-auth-") for k in request.cookies)
-    if not q.get("token") and not has_auth_cookie and _STATE.get("token"):
-        q["token"] = _STATE["token"]
-    target = f"{_STATE['base']}/{path}"
+    # Host 仅在「缺少该 Host 自己的鉴权 Cookie」时用一次性 token 签发 dsh-auth-* Cookie；
+    # 原生 Cookie 名按 Host authority 哈希，精确匹配可避免多角色 Host 串号与重复 303。
+    expected_cookie = _host_cookie_name(base)
+    has_auth_cookie = expected_cookie in request.cookies
+    if not q.get("token") and not has_auth_cookie and host_state.get("token"):
+        q["token"] = host_state["token"]
+    target = f"{base}/{path}"
     if q:
         target += "?" + urlencode(q)
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
@@ -185,11 +218,11 @@ async def dsbot_proxy(path: str, request: Request):
         loc = resp_headers.get("location") or resp_headers.get("Location")
         if loc:
             if loc.startswith("./"):
-                resp_headers["location"] = "/dsbot/" + loc[2:]
-            elif loc.startswith(_STATE["base"]):
-                resp_headers["location"] = "/dsbot" + loc[len(_STATE["base"]):]
+                resp_headers["location"] = prefix + "/" + loc[2:]
+            elif loc.startswith(base):
+                resp_headers["location"] = prefix + loc[len(base):]
             elif loc.startswith("/"):
-                resp_headers["location"] = "/dsbot" + loc
+                resp_headers["location"] = prefix + loc
         # index.html 注入 owner 访问快照，避免浏览器缓存旧 token
         if path in ("", "index.html") or (path.startswith("assets/") and "index" in path):
             resp_headers["Cache-Control"] = "no-cache"

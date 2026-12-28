@@ -218,6 +218,25 @@ function toggleRightPane(forceExpand) {
   if (expand) loadChat(); else render();
 }
 
+/** 顶栏图标：展开左栏 / 收起左栏（与右栏 ⤢ 对称，状态持久化） */
+function toggleLeftPane(forceExpand) {
+  const shell = document.getElementById('shell');
+  const btn = document.getElementById('toggleLeft');
+  if (!shell) return;
+  const collapsed = forceExpand === true ? false : !shell.classList.contains('left-collapsed');
+  shell.classList.toggle('left-collapsed', collapsed);
+  if (btn) { btn.classList.toggle('on', collapsed); btn.textContent = collapsed ? '⇥' : '⇤'; }
+  try { localStorage.setItem('zk_left_collapsed', collapsed ? '1' : '0'); } catch (e) {}
+  if (!collapsed) render();
+}
+
+/** 恢复上次左栏折叠状态 */
+function restoreLeftPane() {
+  let v = '0';
+  try { v = localStorage.getItem('zk_left_collapsed') || '0'; } catch (e) {}
+  if (v === '1') toggleLeftPane(false);
+}
+
 function connect() {
   if (ws) ws.close();
   const base = apiBase();
@@ -229,7 +248,7 @@ function connect() {
   ws = new WebSocket(`${proto}://${host}/ws${q}`);
   const conn = document.getElementById('conn');
   const connText = document.getElementById('connText');
-  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); syncWatch(); };
+  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); syncWatch(); loadHostBadge(); };
   ws.onclose = () => { conn.classList.remove('on'); connText.textContent = '已断开·重连中'; setTimeout(connect, 3000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
@@ -718,6 +737,7 @@ function escapeAttr(s) { return escapeHtml(s); }
 const initialHash = location.hash;                          // 先记住，switchView 会改写 hash
 switchView(initialHash === '#deck' ? 'deck' : 'wall');       // 支持 #deck / #wall 直达视图
 if (initialHash === '#chat') toggleRightPane(true);          // #chat 直达即展开右栏
+restoreLeftPane();                                          // 恢复上次左栏折叠状态
 loadChat();                                                 // 右栏常驻，启动即加载对话历史
 if (initialHash === '#settings') openSettings();             // 支持 #settings 直达设置
 authBoot();                                                  // 登录/注册门：有令牌自动续登，无则弹门
@@ -1377,7 +1397,7 @@ async function saveSettings() {
 const SET_GROUPS = [
   { g: '控制中心', items: [['overview', '▦ 概览 · 驾驶舱'], ['fleet', '🖥 设备与远控', ['devices', 'cross', 'rustdesk', 'remote']], ['connect', '🔗 连接', ['cloud', 'network', 'qr']]] },
   { g: 'BOT 中枢', items: [['team', '👥 团队', ['bots']], ['agent', '🧠 Agent 预设', ['dsh']]] },
-  { g: '能力', items: [['models', '⚡ 模型'], ['engines', '🛠 工具 · 操作引擎'], ['market_ext', '🧩 插件', ['market', 'skills']]] },
+  { g: '能力', items: [['models', '⚡ 模型'], ['engines', '🛠 工具 · 操作引擎'], ['market_ext', '🧩 插件', ['market', 'skills']], ['dsbot_hosts', '🐙 DSH Host 编排']] },
   { g: '系统', items: [['security_perms', '🔑 账户与安全', ['security', 'perms']], ['general', '⚙ 通用', ['voice']], ['appearance', '🎨 外观'], ['usage', '📈 用量'], ['about', '⬡ 关于 · 更新']] },
 ];
 const SET_LABELS = Object.fromEntries(SET_GROUPS.flatMap(g => g.items.map(it => [it[0], it[1]])));
@@ -1425,6 +1445,7 @@ function switchSetPage(pg) {
   if (pages.includes('cross') || pages.includes('rustdesk')) loadRemoteNative();
   if (pages.includes('engines')) loadComputerUse();
   if (pages.includes('bots')) loadBotSettings();
+  if (pages.includes('dsbot_hosts')) loadHostPanel();
 }
 async function renderSetOverview() {
   const box = document.getElementById('ovBody');
@@ -3336,3 +3357,113 @@ async function submitConfigurePlugin(key, all) {
 async function configurePluginAll(key) {
   await openConfigurePlugin(key, true);
 }
+
+/* ---------- 方案 A：DSH Host 角色池与中控台 MCP 编排（只增不减） ---------- */
+let zkHostData = null;
+let zkHostRole = 'chief';
+
+async function loadHostBadge() {
+  const badge = document.getElementById('zkHostBadge');
+  if (!badge) return;
+  try {
+    const r = await fetch('/api/dsbot/hosts', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    zkHostData = d;
+    badge.textContent = `🐙 Host ${d.ready_count || 0}/${d.count || 0}`;
+  } catch (e) { /* 徽标静默降级，不影响主界面 */ }
+}
+
+async function loadHostPanel() {
+  const box = document.getElementById('zkHostRows');
+  if (!box) return;
+  box.innerHTML = '检测中…';
+  try {
+    const r = await fetch('/api/dsbot/hosts', { cache: 'no-store' });
+    const d = await r.json();
+    zkHostData = d;
+    loadHostBadge();
+    const rows = d.hosts || [];
+    box.innerHTML = rows.map(h => `
+      <div class="zk-host-row">
+        <div class="zk-host-meta">
+          <b><span class="zk-dot ${h.ready ? 'on' : ''}"></span>${escapeHtml(h.role)}</b>
+          <span class="zk-host-desc">${escapeHtml(h.desc || '')}</span>
+          <span class="zk-host-path">${escapeHtml(h.entry)}</span>
+        </div>
+        <div class="zk-host-ops">
+          <span class="zk-host-state ${h.ready ? 'on' : ''}">${h.ready ? '运行中' : '未就绪'}</span>
+          ${h.role !== 'chief' ? `<button class="mini" onclick="zkToggleHost('${escapeHtml(h.role)}',${h.ready ? 'false' : 'true'})">${h.ready ? '停止' : '启动'}</button>` : ''}
+          <button class="mini" onclick="zkSwitchHost('${escapeHtml(h.role)}')">切换右栏</button>
+        </div>
+      </div>`).join('');
+    let toolCount = '—';
+    try {
+      const mr = await fetch(`/api/console-mcp${P()}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      });
+      if (mr.ok) { const md = await mr.json(); toolCount = (md.result?.tools || []).length; }
+    } catch (e) {}
+    const mi = document.getElementById('zkMcpInfo');
+    if (mi) mi.textContent = `/api/console-mcp · ${toolCount} 个中控台工具已就绪`;
+    const bi = document.getElementById('zkBridgeInfo');
+    if (bi) bi.innerHTML = `<div>原生 Host 进程各自独立 DSH_HOME / 端口 / token；右栏 DS-Bot 内「中控台」侧栏页由原生 UI 插件提供。</div>`;
+  } catch (e) {
+    box.innerHTML = 'Host 状态读取失败：' + escapeHtml(String(e));
+  }
+}
+
+async function zkToggleHost(role, start) {
+  try {
+    const r = await fetch(`/api/dsbot/hosts/${encodeURIComponent(role)}/${start ? 'start' : 'stop'}${P()}`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) { xToast('操作失败：' + (d.detail || d.error || r.status)); return; }
+    xToast(`✓ ${role} 已${start ? '启动' : '停止'}`);
+    await loadHostPanel();
+  } catch (e) { xToast('操作异常：' + e); }
+}
+
+async function zkApproveBridge() {
+  // 显式用户批准：调用各原生 Host 的 /api/ui-plugins/consent，不直接编辑 consent.json
+  const hosts = (zkHostData && zkHostData.hosts) || [];
+  const targets = [{ role: 'chief', prefix: '/dsbot' }].concat(
+    hosts.filter(h => h.ready && h.role !== 'chief').map(h => ({ role: h.role, prefix: `/dsbot/hosts/${encodeURIComponent(h.role)}` }))
+  );
+  let ok = 0, fail = 0, readonly = 0;
+  for (const t of targets) {
+    try {
+      const r = await fetch(`${t.prefix}/api/ui-plugins/consent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'local:console-bridge' })
+      });
+      if (r.ok) ok++; else { fail++; if (r.status === 403) readonly++; }
+    } catch (e) { fail++; }
+  }
+  const st = document.getElementById('zkPluginState');
+  const hint = readonly
+    ? `console-bridge · 原生只读窗口禁止直接批准，请点「新窗口打开 DS-Bot 批准」并在设置→插件中允许`
+    : `console-bridge · 已批准 ${ok} 个 Host${fail ? `，失败 ${fail}` : ''}`;
+  if (st) st.textContent = hint;
+  xToast(readonly ? hint : `✓ 侧栏插件已批准 ${ok} 个 Host${fail ? `，失败 ${fail}` : ''}`);
+}
+
+function zkSwitchHost(role) {
+  const frame = document.getElementById('dsbotFrame');
+  if (!frame) return;
+  zkHostRole = role || 'chief';
+  frame.src = zkHostRole === 'chief' ? '/dsbot/' : `/dsbot/hosts/${encodeURIComponent(zkHostRole)}/`;
+  const cur = document.getElementById('zkCurrentHost');
+  if (cur) cur.textContent = `${zkHostRole}（${zkHostRole === 'chief' ? '原 /dsbot/ 入口' : '/dsbot/hosts/' + zkHostRole + '/'}）`;
+  xToast('右栏已切换到 Host：' + zkHostRole);
+}
+
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || !ev.data || typeof ev.data !== 'object') return;
+  if (ev.data.type === 'zk-open-settings') {
+    closeSettings();
+    openSettings(ev.data.page || 'dsbot_hosts');
+  } else if (ev.data.type === 'zk-switch-host') {
+    zkSwitchHost(ev.data.role || 'chief');
+  }
+});
