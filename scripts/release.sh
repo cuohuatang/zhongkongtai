@@ -116,9 +116,16 @@ if [ "$PUBLISH" -ne 1 ]; then
   echo "APK=$APK"
   exit 0
 fi
-python3 - "$VER" "$SETUP" "${APK:-}" "/tmp/zk-source-$VER.zip" <<'PY'
+# TAG 说明规则：每个版本必须有说明，优先读 docs/release-notes/<VER>.md，否则用兜底模板
+NOTES_FILE="$ROOT/docs/release-notes/$VER.md"
+if [ -f "$NOTES_FILE" ]; then
+  NOTES=$(cat "$NOTES_FILE")
+else
+  NOTES="代码库(tag) + Win安装包 + DSH-Go APK + 网页，同版本对齐。（提示：正式发布前请在 docs/release-notes/$VER.md 编写版本说明）"
+fi
+python3 - "$VER" "$SETUP" "${APK:-}" "/tmp/zk-source-$VER.zip" "$NOTES" <<'PY'
 import subprocess, json, sys, os
-ver, setup, apk, src = sys.argv[1], sys.argv[2] or "", sys.argv[3] or "", sys.argv[4]
+ver, setup, apk, src, notes = sys.argv[1], sys.argv[2] or "", sys.argv[3] or "", sys.argv[4], sys.argv[5]
 tok = open(os.path.expanduser("~/.zk_github_token")).read().strip()
 def api(url, method="GET", data=None):
     cmd = ["curl","-s","-X",method,"-H",f"Authorization: Bearer {tok}",
@@ -128,7 +135,11 @@ def api(url, method="GET", data=None):
 rel = api(f"https://api.github.com/repos/cuohuatang/zhongkongtai/releases/tags/{ver}")
 if "id" not in rel:
     rel = api("https://api.github.com/repos/cuohuatang/zhongkongtai/releases","POST",
-              json.dumps({"tag_name":ver,"name":f"{ver} 四方同步版","body":"代码库(tag) + Win安装包 + DSH-Go APK + 网页，同版本对齐","draft":False,"prerelease":False}))
+              json.dumps({"tag_name":ver,"name":f"{ver} 四方同步版","body":notes,"draft":False,"prerelease":False}))
+else:
+    # 已存在的 Release 也要保证说明为最新（每个版本必须有 TAG 说明）
+    rel = api(f"https://api.github.com/repos/cuohuatang/zhongkongtai/releases/{rel['id']}","PATCH",
+              json.dumps({"body":notes}))
 rid = rel["id"]
 # 删除同名旧资产，保证同名覆盖而不产生重复下载项
 for a in rel.get("assets", []):
