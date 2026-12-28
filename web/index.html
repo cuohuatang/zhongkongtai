@@ -571,6 +571,25 @@
   </div>
 </div>
 
+<!-- 用户登录/注册门（懒猪官报价器登录系统原生语义移植） -->
+<div id="authGate" hidden style="position:fixed;inset:0;z-index:9999;background:var(--bg,#0b1020);display:flex;align-items:center;justify-content:center">
+  <div style="width:340px;max-width:92vw;background:var(--panel,#121a30);border:1px solid var(--line,#243049);border-radius:16px;padding:22px 24px;box-shadow:0 24px 60px rgba(0,0,0,.4)">
+    <div style="text-align:center;margin-bottom:14px">
+      <img src="/static/logo.png" style="width:44px;height:44px;border-radius:12px">
+      <div style="font-size:16px;font-weight:700;margin-top:8px">章鱼中控台</div>
+      <div style="font-size:11px;color:var(--mut,#8a93a8);margin-top:2px">登录后管理你的设备舰队与 BOT 团队</div>
+    </div>
+    <div style="display:flex;gap:6px;margin-bottom:12px">
+      <button id="agTabLogin" onclick="authTab('login')" style="flex:1;padding:7px;border-radius:8px;border:1px solid var(--line,#243049);background:var(--panel2,#1a2440);color:var(--fg,#e8ecf5);cursor:pointer;font-size:12.5px">登 录</button>
+      <button id="agTabReg" onclick="authTab('reg')" style="flex:1;padding:7px;border-radius:8px;border:1px solid var(--line,#243049);background:transparent;color:var(--fg,#e8ecf5);cursor:pointer;font-size:12.5px">注 册</button>
+    </div>
+    <div class="cfg-line"><label style="font-size:11.5px">用户名</label><input id="agUser" placeholder="至少 2 个字符" autocomplete="username"></div>
+    <div class="cfg-line"><label style="font-size:11.5px">密码</label><input id="agPass" type="password" placeholder="至少 6 位" autocomplete="current-password" onkeydown="if(event.key==='Enter')authSubmit()"></div>
+    <div id="agErr" style="font-size:11.5px;color:var(--red,#ff7b72);min-height:16px;margin:2px 0 8px"></div>
+    <button onclick="authSubmit()" style="width:100%;padding:9px;border-radius:9px;border:0;background:var(--blue,#3f8cff);color:#fff;font-size:13.5px;cursor:pointer;font-weight:600" id="agGo">登 录</button>
+    <div style="text-align:center;margin-top:10px"><a href="javascript:authUsePwd()" style="font-size:11px;color:var(--mut,#8a93a8)">使用管理员口令进入 →</a></div>
+  </div>
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

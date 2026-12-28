@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import bot_hub, cloud_links, computer_use, config_store, console_ext, dsh, fleet_state, model_hub, plugins, power, remote_native, updater
+from . import bot_hub, cloud_links, computer_use, config_store, console_ext, dsh, fleet_state, model_hub, plugins, power, remote_native, updater, user_auth
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -130,7 +130,15 @@ async def _bind_request_ctx(request: Request, call_next):
         _cur_request.reset(tok)
 
 
-# ---------- 鉴权（访问口令 / 云服务器 API Key 双通道）----------
+# ---------- 鉴权（访问口令 / 云服务器 API Key / 用户令牌 三通道）----------
+def _bearer_token(req: Request | None) -> str:
+    if req is None:
+        return ""
+    auth = req.headers.get("authorization", "")
+    t = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    return t or req.query_params.get("token", "").strip()
+
+
 def check_auth(password: str | None):
     if password is not None and password == PASSWORD:
         return
@@ -142,7 +150,106 @@ def check_auth(password: str | None):
         key = key or req.query_params.get("api_key", "").strip()
         if key and cloud_links.valid_api_key(key):
             return
+        # 用户登录令牌（懒猪官报价器原生语义移植）
+        t = _bearer_token(req)
+        if t:
+            chk = user_auth.check_token(t)
+            if chk["reason"] == "ok":
+                u = user_auth._users.get(chk["user"]["id"]) or {}
+                if u.get("is_active", True):
+                    return
     raise HTTPException(status_code=401, detail="访问口令或 API Key 错误")
+
+
+def auth_user(password: str | None) -> dict | None:
+    """返回当前登录用户（口令通道=管理员视角，令牌通道=token 里的用户）。"""
+    if password is not None and password == PASSWORD:
+        return {"id": "admin", "username": "管理员", "role": "admin"}
+    req = _cur_request.get()
+    t = _bearer_token(req)
+    if t:
+        chk = user_auth.check_token(t)
+        if chk["reason"] == "ok":
+            return chk["user"]
+    return None
+
+
+# ---------- 用户登录注册接口（懒猪官报价器原生语义移植） ----------
+from pydantic import BaseModel as _BM
+
+
+class UserCredentials(_BM):
+    username: str
+    password: str
+
+
+@app.post("/api/auth/register")
+def auth_register(body: UserCredentials):
+    r = user_auth.register_user(body.username, body.password)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("error", "注册失败"))
+    return {"ok": True, "user": r["user"], "token": r["token"]}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: UserCredentials):
+    r = user_auth.login_user(body.username, body.password)
+    if not r.get("ok"):
+        raise HTTPException(status_code=401, detail=r.get("error", "登录失败"))
+    return {"ok": True, "user": r["user"], "token": r["token"]}
+
+
+@app.get("/api/auth/whoami")
+def auth_whoami(token: str | None = None):
+    t = token or _bearer_token(_cur_request.get())
+    chk = user_auth.check_token(t or "")
+    out: dict = {"reason": chk["reason"], "user": chk["user"], "exp": chk.get("exp")}
+    if chk["reason"] == "ok" and user_auth.user_count() == 0:
+        out["reason"] = "ok"
+    return out
+
+
+@app.get("/api/auth/status")
+def auth_status():
+    """登录页探测：是否已有账号（无账号 → 前端默认落注册页）。"""
+    return {"has_users": user_auth.user_count() > 0, "count": user_auth.user_count()}
+
+
+@app.get("/api/auth/users")
+def auth_users(password: str | None = None):
+    u = auth_user(password)
+    if not user_auth.require_admin(u):
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return {"users": user_auth.list_users()}
+
+
+@app.post("/api/auth/users/{uid}/active")
+def auth_user_active(uid: str, body: dict, password: str | None = None):
+    if not user_auth.require_admin(auth_user(password)):
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    r = user_auth.admin_set_active(uid, bool(body.get("active", True)))
+    if not r:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    return {"ok": True, "user": r}
+
+
+@app.post("/api/auth/users/{uid}/reset-password")
+def auth_user_reset(uid: str, body: dict, password: str | None = None):
+    if not user_auth.require_admin(auth_user(password)):
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    r = user_auth.admin_reset_password(uid, body.get("password", ""))
+    if not r:
+        raise HTTPException(status_code=400, detail="重置失败（密码至少 6 位）")
+    return {"ok": True, "user": r}
+
+
+@app.delete("/api/auth/users/{uid}")
+def auth_user_del(uid: str, password: str | None = None):
+    if not user_auth.require_admin(auth_user(password)):
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if not user_auth.admin_delete_user(uid):
+        raise HTTPException(status_code=404, detail="用户不存在")
+    return {"ok": True}
 
 
 console_ext.setup(hub, check_auth, dispatch_if_dsh)

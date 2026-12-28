@@ -1,5 +1,7 @@
 /* 中控台前端：WebSocket 实时状态 + 桌面墙/数据看板双视图 + 群控 + 任务流。*/
 let password = sessionStorage.getItem('zk_password') || '';
+let authToken = sessionStorage.getItem('zk_token') || '';   // 用户登录令牌（懒猪官报价器原生语义）
+let me = null;                                              // 当前登录用户
 // V0.1.0：云服务器连接目标（空 = 本机中控台）
 const CLOUD_BASE_KEY = 'zk_cloud_base';
 const CLOUD_PASS_KEY = 'zk_cloud_pass';
@@ -41,9 +43,60 @@ var xAttachments = [];              // DSH-Go 输入栏待发送附件
 var xPermission = 'confirm';
 var xPermissionLabel = {confirm: '🛡 先确认 ▾', auto: '🛡 自动执行 ▾', plan: '🛡 仅规划 ▾'};
 
-function setPassword() {
-  const v = prompt('输入中控台访问口令：', password);
-  if (v !== null) { password = v; sessionStorage.setItem('zk_password', v); connect(); }
+function setPassword() { authOpen(); }
+
+/* ---------- 用户登录/注册（懒猪官报价器登录系统原生语义移植） ---------- */
+let authMode = 'login';
+function authOpen(mode) {
+  const g = document.getElementById('authGate');
+  g.hidden = false;
+  fetch('/api/auth/status').then(r => r.json()).then(d => {
+    authTab(mode || (d.has_users ? 'login' : 'reg'));
+  }).catch(() => authTab(mode || 'login'));
+}
+function authTab(m) {
+  authMode = m;
+  document.getElementById('agTabLogin').style.background = m === 'login' ? 'var(--panel2,#1a2440)' : 'transparent';
+  document.getElementById('agTabReg').style.background = m === 'reg' ? 'var(--panel2,#1a2440)' : 'transparent';
+  document.getElementById('agGo').textContent = m === 'login' ? '登 录' : '注 册';
+  document.getElementById('agErr').textContent = '';
+}
+async function authSubmit() {
+  const u = document.getElementById('agUser').value.trim();
+  const p = document.getElementById('agPass').value;
+  const err = document.getElementById('agErr');
+  if (!u || !p) { err.textContent = '请输入用户名和密码'; return; }
+  const url = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = d.detail || '失败，请重试'; return; }
+    authToken = d.token; me = d.user;
+    sessionStorage.setItem('zk_token', authToken);
+    sessionStorage.removeItem('zk_password');
+    document.getElementById('authGate').hidden = true;
+    xToast(`欢迎${authMode === 'reg' ? '，账号已创建' : ''}，${d.user.username}（${d.user.role === 'admin' ? '管理员' : '成员'}）`);
+    password = ''; connect();
+  } catch (e) { err.textContent = '网络错误：' + e; }
+}
+function authUsePwd() {
+  const v = prompt('输入中控台访问口令（管理员通道）：', '');
+  if (v === null) return;
+  authToken = ''; sessionStorage.removeItem('zk_token');
+  password = v; sessionStorage.setItem('zk_password', v);
+  document.getElementById('authGate').hidden = true;
+  connect();
+}
+async function authBoot() {
+  if (authToken) {
+    try {
+      const d = await (await fetch(`/api/auth/whoami?token=${encodeURIComponent(authToken)}`)).json();
+      if (d.reason === 'ok') { me = d.user; connect(); return; }
+    } catch (e) { /* fallthrough */ }
+    authToken = ''; sessionStorage.removeItem('zk_token');
+  }
+  if (password) { connect(); return; }   // 旧管理口令通道：会话里已有口令则直接进
+  authOpen();
 }
 
 function switchView(view) {
@@ -78,7 +131,8 @@ function connect() {
   const proto = (u ? u.protocol : location.protocol) === 'https:' ? 'wss' : 'ws';
   const host = u ? u.host : location.host;
   const pw = currentPassword();
-  ws = new WebSocket(`${proto}://${host}/ws${pw ? '?password=' + encodeURIComponent(pw) : ''}`);
+  const q = authToken ? '?token=' + encodeURIComponent(authToken) : (pw ? '?password=' + encodeURIComponent(pw) : '');
+  ws = new WebSocket(`${proto}://${host}/ws${q}`);
   const conn = document.getElementById('conn');
   const connText = document.getElementById('connText');
   ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); syncWatch(); };
@@ -136,7 +190,7 @@ function syncWatch() {
   watchWs.onerror = () => {};
 }
 
-const P = () => { const pw = currentPassword(); return pw ? `?password=${encodeURIComponent(pw)}` : ''; };
+const P = () => { if (authToken) return `?token=${encodeURIComponent(authToken)}`; const pw = currentPassword(); return pw ? `?password=${encodeURIComponent(pw)}` : ''; };
 
 async function power(id, action) {
   if (!confirm(`确认对 ${id} 执行「${action}」？`)) return;
@@ -572,7 +626,7 @@ switchView(initialHash === '#deck' ? 'deck' : 'wall');       // 支持 #deck / #
 if (initialHash === '#chat') toggleRightPane(true);          // #chat 直达即展开右栏
 loadChat();                                                 // 右栏常驻，启动即加载对话历史
 if (initialHash === '#settings') openSettings();             // 支持 #settings 直达设置
-connect();
+authBoot();                                                  // 登录/注册门：有令牌自动续登，无则弹门
 
 // 手机 PWA：注册 Service Worker（离线也能打开外壳）
 if ('serviceWorker' in navigator) {
