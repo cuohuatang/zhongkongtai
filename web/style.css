@@ -761,7 +761,14 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
 .bot-item .bs{font-size:9.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
 .br-ft{display:flex;gap:4px;padding:7px 8px;border-top:1px solid var(--line);flex-wrap:wrap}
 .bot-fnrow{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
-.chip.hl{border-color:var(--blue-line);color:var(--blue)}
+.icobtn{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card);
+  color:var(--fg2);font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  flex:none;padding:0;line-height:1}
+.icobtn:hover{border-color:var(--blue);color:var(--blue)}
+.icobtn.hl{border-color:var(--blue-line);color:var(--blue)}
+.icobtn.warn{border-color:#e4785e;color:#e4785e}
+.icobtn.send{margin-left:auto;background:linear-gradient(90deg,var(--teal),var(--violet));color:#08121f;font-weight:700}
+.icobtn.send:hover{filter:brightness(1.1)}
 .bot-attach{display:flex;gap:4px;flex-wrap:wrap;margin:5px 0 0}
 .bot-intools{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:7px}
 .bot-intools .chat-send{margin-left:auto}

@@ -479,21 +479,21 @@
           <div class="bot-quick" id="botQuickBox" hidden></div>
           <div class="dsh-composer" id="botComposer">
             <div class="bot-fnrow">
-              <button class="chip hl" title="新建 BOT" onclick="botPop('create')">✚ BOT</button>
-              <button class="chip hl" id="botAtChip" title="本条发给谁（群聊选人；调度员 @ 成员）" onclick="botAtMenu()">@ 对象 ▾</button>
-              <button class="chip hl" title="给成员绑定目标设备" onclick="botBindPop()">🔗 绑定设备</button>
-              <button class="chip hl" title="定时任务：看门狗自动巡检与跟进" onclick="botSchedulePop()">⏰ 定时任务</button>
+              <button class="icobtn hl" title="✚ 新建 BOT" onclick="botPop('create')">🤖</button>
+              <button class="icobtn hl" id="botAtChip" title="@ 对象：本条发给谁（群聊选人 / 调度员 @ 成员）" onclick="botAtMenu()">@</button>
+              <button class="icobtn hl" title="🔗 绑定设备（成员 → 目标设备）" onclick="botBindPop()">🔗</button>
+              <button class="icobtn hl" title="⏰ 定时任务（看门狗自动巡检与跟进）" onclick="botSchedulePop()">⏰</button>
             </div>
             <textarea id="botText" class="cinput" rows="2" placeholder="把要做的事告诉主BOT，例如：「整理本周 5 台设备的报告并生成网页」"
               onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();botSend()}"></textarea>
             <div class="bot-attach" id="botAttachTray" hidden></div>
             <div class="bot-intools">
-              <button class="chip" title="添加文件" onclick="botPickFiles()">＋ 文件</button>
-              <button class="chip" title="技能 / MCP 插件" onclick="botSkillsPop()">🧩 技能/MCP</button>
-              <button class="chip" id="botApproveChip" title="分派到设备是否需人工批准" onclick="botToggleApproval()">🛡 直接执行</button>
-              <button class="chip" id="botVoiceChip" title="语音输入" onclick="botVoice()">🎤</button>
-              <button class="chip hl" id="botModelChip" title="成员模型 / 绑定设置" onclick="botModelPop()">✦ 模型 ▾</button>
-              <button class="chat-send" onclick="botSend()" title="发送">➤</button>
+              <button class="icobtn" title="＋ 添加文件（随消息发送）" onclick="botPickFiles()">📎</button>
+              <button class="icobtn" title="🧩 技能 / MCP 插件" onclick="botSkillsPop()">🧩</button>
+              <button class="icobtn" id="botApproveChip" title="🛡 执行权限：直接执行（点击切换为需批准）" onclick="botToggleApproval()">🛡</button>
+              <button class="icobtn" id="botVoiceChip" title="🎤 语音输入" onclick="botVoice()">🎤</button>
+              <button class="icobtn hl" id="botModelChip" title="✦ 成员模型设置" onclick="botModelPop()">✦</button>
+              <button class="icobtn send" id="botSendBtn" title="发送" onclick="botSend()">➤</button>
             </div>
             <div class="chint">每个 BOT 可绑定一台设备：任务由该设备的 Agent 或电脑操作引擎真实执行（dsh-bots / DSH-Bot 原生嫁接）</div>
           </div>

@@ -2573,8 +2573,11 @@ async function botDelete(id) {
 
 function botToggleApproval() {
   botRequireApproval = !botRequireApproval;
-  document.getElementById('botApproveChip').textContent = botRequireApproval ? '🛡 需批准' : '🛡 直接执行';
-  xToast(botRequireApproval ? '分派到设备需人工批准' : '分派到设备直接执行');
+  const c = document.getElementById('botApproveChip');
+  if (c) { c.classList.toggle('warn', botRequireApproval); c.title = botRequireApproval
+    ? '🛡 执行权限：需批准（分派到设备前需人工确认，点击切回直接执行）'
+    : '🛡 执行权限：直接执行（点击切换为需批准）'; }
+  xToast(botRequireApproval ? '执行权限：需批准' : '执行权限：直接执行');
 }
 
 async function botExport() {
