@@ -74,6 +74,10 @@ function authTab(m) {
                           : m === 'forgot' ? '输入绑定邮箱与验证码即可重置密码'
                           : '登录后管理你的设备舰队与 BOT 团队';
   document.getElementById('agGo').textContent = m === 'login' ? '登 录' : m === 'forgot' ? '重置密码' : '注 册';
+  const purpose = m === 'forgot' ? 'reset' : 'register';
+  if (agTimer && agTimerPurpose !== purpose) authStopTimer();
+  const sendBtn = document.getElementById('agSend'), left = agCooldown[purpose] || 0;
+  if (sendBtn) { sendBtn.disabled = left > 0; sendBtn.textContent = left > 0 ? `${left}s 后重发` : '发送验证码'; }
   const err = document.getElementById('agErr');
   err.textContent = ''; err.className = 'ag-err';
 }
@@ -88,15 +92,28 @@ function authEye(id, btn) {
   btn.title = show ? '隐藏密码' : '显示密码';
 }
 function authGo() { authMode === 'forgot' ? authForgotSubmit() : authSubmit(); }
-var agTimer = null;
+var agTimer = null, agTimerPurpose = '', agCooldown = {};
+function authStopTimer() { if (agTimer) clearInterval(agTimer); agTimer = null; agTimerPurpose = ''; }
+function authStartTimer(purpose, left) {
+  authStopTimer();
+  const btn = document.getElementById('agSend');
+  agTimerPurpose = purpose;
+  const tick = () => {
+    left--;
+    if (left <= 0) { delete agCooldown[purpose]; authStopTimer(); btn.disabled = false; btn.textContent = '发送验证码'; return; }
+    agCooldown[purpose] = left;
+    btn.textContent = `${left}s 后重发`;
+  };
+  if (left > 0) { btn.disabled = true; btn.textContent = `${left}s 后重发`; agTimer = setInterval(tick, 1000); }
+}
 async function authSendCode() {
   const email = (document.getElementById('agEmail').value || '').trim();
   const btn = document.getElementById('agSend'), err = document.getElementById('agErr');
   err.textContent = '';
   if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)) { err.textContent = '请输入正确的邮箱地址'; return; }
   btn.disabled = true; btn.textContent = '发送中…';
+  const purpose = authMode === 'forgot' ? 'reset' : 'register';
   try {
-    const purpose = authMode === 'forgot' ? 'reset' : 'register';
     const r = await fetch('/api/auth/send-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, purpose }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { err.className = 'ag-err'; err.textContent = d.detail || '发送失败'; btn.disabled = false; btn.textContent = '发送验证码'; return; }
@@ -104,13 +121,7 @@ async function authSendCode() {
     err.textContent = `验证码已发送至 ${email}（10 分钟内有效，注意查收垃圾邮件）`;
     setTimeout(() => { err.textContent = ''; err.className = 'ag-err'; }, 6000);
   } catch (e) { err.textContent = '网络错误：' + e; btn.disabled = false; btn.textContent = '发送验证码'; return; }
-  let left = 60;
-  btn.textContent = `${left}s 后重发`;
-  agTimer = setInterval(() => {
-    left--;
-    if (left <= 0) { clearInterval(agTimer); agTimer = null; btn.disabled = false; btn.textContent = '发送验证码'; return; }
-    btn.textContent = `${left}s 后重发`;
-  }, 1000);
+  authStartTimer(purpose, 60);
 }
 async function authSubmit() {
   const u = document.getElementById('agUser').value.trim();
