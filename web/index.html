@@ -30,10 +30,10 @@
 <div id="settingsMask" class="mask" onclick="if(event.target===this)closeSettings()">
   <aside class="drawer setcenter c-center">
     <div class="c-top">
-      <div class="c-top-title"><h2>⚙ 后台设置中心</h2><span class="ver">专业模式 · 18 项配置</span></div>
+      <div class="c-top-title"><h2>⚙ 后台设置中心</h2><span class="ver">融合总控台 · 16 类全覆盖</span></div>
       <div class="c-tools">
         <input id="setSearch" placeholder="⌕ 全局搜索设置项…" oninput="filterSetNav()">
-        <button onclick="exportConfig()">导出备份</button>
+        <button onclick="exportConfig()">打开配置文件</button>
         <button onclick="document.getElementById('importFile').click()">导入配置</button>
         <input type="file" id="importFile" hidden accept=".json" onchange="importConfig(this)">
         <button onclick="closeSettings()">✕</button>
@@ -44,6 +44,17 @@
       <nav class="c-tree" id="setNav"></nav>
       <div class="c-split">
         <div class="c-main">
+          <!-- 0 概览驾驶舱（V0.1.5 · DSH Bot 概览卡风格） -->
+          <section class="cfg-sec show" data-pg="overview">
+            <h3>▦ 概览 · 中控台驾驶舱</h3>
+            <p class="cfg-desc">全部设置已融合：设备舰队 / BOT 团队 / 模型 / 插件 / 安全 / 用量，点卡片直达。</p>
+            <div id="ovBody"></div>
+          </section>
+          <!-- 0b 用量统计（V0.1.5） -->
+          <section class="cfg-sec" data-pg="usage">
+            <h3>📈 用量统计</h3>
+            <div id="usageBody"></div>
+          </section>
           <!-- 1 外观与主题 -->
           <section class="cfg-sec" data-pg="appearance">
             <h3>外观与主题</h3>
@@ -352,7 +363,7 @@
         <!-- 方案 C 右侧：实时外观预览 + 诊断日志 -->
         <aside class="c-side">
           <h4>实时外观预览</h4>
-          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.4</span></div>
+          <div class="c-preview-win" id="themePreview"><div class="mb">⚡ 智能体中控台 <span>V0.1.5</span></div>
             <div class="mc"><div class="ms"><i></i><i></i><i></i></div><div class="mm"><i></i><i></i><i></i><i></i></div></div></div>
           <h4 style="margin-top:16px">配置诊断</h4>
           <div class="c-diag" id="diagBox">检测中…</div>

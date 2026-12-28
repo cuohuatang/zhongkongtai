@@ -113,7 +113,7 @@ async def bot_watchdog_loop() -> None:
             pass
 
 
-app = FastAPI(title="智能体中控台", version="0.1.4", lifespan=lifespan)
+app = FastAPI(title="智能体中控台", version="0.1.5", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 

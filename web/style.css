@@ -772,3 +772,38 @@ html[data-theme="light"] .plug-card .pdesc,html[data-theme="light"] .wcard .wmet
 .bot-attach{display:flex;gap:4px;flex-wrap:wrap;margin:5px 0 0}
 .bot-intools{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:7px}
 .bot-intools .chat-send{margin-left:auto}
+
+/* ===== V0.1.5 融合设置总控台：概览驾驶舱 + 用量 + 移动端适配 ===== */
+.cfg-desc{font-size:11.5px;color:var(--mut);margin:4px 0 10px}
+.ov-cap{font-size:11px;color:var(--mut);margin:12px 0 8px;letter-spacing:.5px}
+.ov-cards{display:flex;gap:10px;flex-wrap:wrap}
+.ov-card{flex:1;min-width:150px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--panel2);cursor:pointer;transition:border-color .15s}
+.ov-card:hover{border-color:var(--blue)}
+.ov-card .ov-em{font-size:22px}
+.ov-card b{display:block;font-size:13px;margin-top:5px}
+.ov-card span{font-size:10.5px;color:var(--mut)}
+.ov-card small{font-size:10.5px;color:var(--mut)}
+.ov-big{font-size:19px;font-weight:800;margin-top:3px}
+.ov-big small{font-size:10.5px;font-weight:400;color:var(--mut)}
+.ov-add{border-style:dashed;text-align:center}
+.ov-add .ov-em{font-size:17px;margin-top:4px}
+.ov-add b{font-size:11.5px}
+.ov-ver{margin-top:14px;font-size:10.5px;color:var(--mut);text-align:center}
+.ov-note{font-size:11.5px;color:var(--mut);border:1px dashed var(--line);border-radius:10px;padding:10px 12px;line-height:1.7}
+/* APK / 手机端：弹窗全屏、导航横滑 */
+@media (max-width:760px){
+  .drawer.setcenter{width:100vw;height:100vh;border-radius:0;left:0!important;right:0!important;margin:0!important;transform:none!important}
+  .c-top{flex-wrap:wrap;gap:6px;padding:10px 12px}
+  .c-top-title h2{font-size:15px}
+  .c-tools{width:100%;flex-wrap:wrap}
+  .c-tools input{flex:1;min-width:120px}
+  .c-body{flex-direction:column}
+  .c-tree{width:100%;max-height:120px;overflow-y:auto;border-right:0;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px;padding:8px}
+  .c-tree .cg-h{width:100%}
+  .c-split{flex-direction:column}
+  .c-main{padding:12px}
+  .ov-cards{gap:8px}
+  .ov-card{min-width:calc(50% - 4px)}
+  .ov-big{font-size:16px}
+  .cfg-sec .cfg-item{flex-wrap:wrap}
+}

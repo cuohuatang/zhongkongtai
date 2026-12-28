@@ -407,8 +407,37 @@ async function openSettings() {
 }
 
 function closeSettings() {
+  const doClose = () => { document.getElementById('settingsMask').classList.remove('open'); setDirty = false; };
+  if (setDirty) {
+    let m = document.getElementById('nativeModal');
+    if (!m) {
+      m = document.createElement('div'); m.id = 'nativeModal'; m.className = 'hw-modal';
+      m.innerHTML = '<div class="hw-dialog"><div class="hw-dialog-head"><h3></h3><button onclick="document.getElementById(\'nativeModal\').hidden=true">✕</button></div><div class="hw-dialog-body"></div></div>';
+      document.body.appendChild(m);
+    }
+    m.querySelector('.hw-dialog-body').innerHTML = '<p>设置有未保存的修改，离开将丢失。</p>';
+    m.querySelector('.hw-dialog-head h3').textContent = '未保存的修改';
+    const acts = document.createElement('div');
+    acts.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+    acts.innerHTML = '<button class="mini" id="svKeep">继续编辑</button><button class="mini btn-ok" id="svLeave">放弃离开</button>';
+    m.querySelector('.hw-dialog-body').appendChild(acts);
+    m.hidden = false;
+    document.getElementById('svKeep').onclick = () => { m.hidden = true; };
+    document.getElementById('svLeave').onclick = () => { m.hidden = true; doClose(); };
+    return;
+  }
   document.getElementById('settingsMask').classList.remove('open');
 }
+
+/* ---------- 未保存修改跟踪（DSH Bot SettingsNavigation 原生逻辑）---------- */
+let setDirty = false;
+function markSetDirty() { setDirty = true; }
+document.getElementById('settingsMask')?.addEventListener('input', e => {
+  if (e.target.closest('.c-main')) markSetDirty();
+});
+document.getElementById('settingsMask')?.addEventListener('change', e => {
+  if (e.target.closest('.c-main')) markSetDirty();
+});
 
 function renderSettings() {
   const c = cfgCache;
@@ -1144,7 +1173,7 @@ async function openSettings() {
     cfgCache = await r.json();
     renderSettings();
     loadQr();
-    switchSetPage('qr');
+    switchSetPage('overview');
     loadExt();
   } catch (e) { document.getElementById('saveMsg').textContent = '配置加载失败：' + e; }
 }
@@ -1192,16 +1221,20 @@ async function saveSettings() {
    V0.1.0：方案 C 设置中心（树形目录 + 全局搜索 + 实时预览 + 诊断）
            + 外观三主题 + 云服务器三种连接方式
    =================================================================== */
+/* ===================================================================
+   V0.1.5：方案 A 融合设置总控台（DSH Bot 弹窗壳 + 原 18 项全部收编）
+   原则：原有 cfg-sec 表单与逻辑（经过回归验证）一律不动，只重组导航。
+   =================================================================== */
 const SET_GROUPS = [
-  { g: '常规与外观', items: [['appearance', '外观与主题'], ['qr', '手机遥控 · 扫码连接'], ['voice', '语音入口']] },
-  { g: '设备与远控', items: [['devices', '设备与开机卡 token'], ['cross', 'CrossDesk MCP 原生远控'], ['rustdesk', 'RustDesk 原生远控'], ['remote', '实时桌面 · 真画面 Agent'], ['cloud', '云服务器连接']] },
-  { g: '智能体与模型', items: [['dsh', 'DSH 智能体底座'], ['models', '模型供应商与模型管理'], ['bots', 'BOT 团队（调度员 + 群聊）'], ['engines', '电脑操作引擎（Cua + Playwright）'], ['perms', '权限与审批策略']] },
-  { g: '扩展市场', items: [['market', '插件市场'], ['skills', 'Skill 市场']] },
-  { g: '系统与安全', items: [['security', '访问口令与安全'], ['network', '网络与 Tailscale'], ['about', '在线更新 · 备份诊断']] },
+  { g: '控制中心', items: [['overview', '▦ 概览 · 驾驶舱'], ['fleet', '🖥 设备与远控', ['devices', 'cross', 'rustdesk', 'remote']], ['connect', '🔗 连接', ['cloud', 'network', 'qr']]] },
+  { g: 'BOT 中枢', items: [['team', '👥 团队', ['bots']], ['agent', '🧠 Agent 预设', ['dsh']]] },
+  { g: '能力', items: [['models', '⚡ 模型'], ['engines', '🛠 工具 · 操作引擎'], ['market_ext', '🧩 插件', ['market', 'skills']]] },
+  { g: '系统', items: [['security_perms', '🔑 账户与安全', ['security', 'perms']], ['general', '⚙ 通用', ['voice']], ['appearance', '🎨 外观'], ['usage', '📈 用量'], ['about', '⬡ 关于 · 更新']] },
 ];
-const SET_LABELS = Object.fromEntries(SET_GROUPS.flatMap(g => g.items));
+const SET_LABELS = Object.fromEntries(SET_GROUPS.flatMap(g => g.items.map(it => [it[0], it[1]])));
+const SET_PAGES = Object.fromEntries(SET_GROUPS.flatMap(g => g.items.map(it => [it[0], it[2] || [it[0]]])));
 const setCollapsed = {};
-let setPage = 'appearance';
+let setPage = 'overview';
 let cloudData = { links: [], active_id: null, tailscale: {} };
 
 function buildSetNav() {
@@ -1218,27 +1251,81 @@ function filterSetNav() {
   const q = (document.getElementById('setSearch')?.value || '').trim().toLowerCase();
   const nav = document.getElementById('setNav');
   if (!nav || !q) { buildSetNav(); return; }
-  const hits = SET_GROUPS.flatMap(g => g.items).filter(([, l]) => l.toLowerCase().includes(q));
+  const hits = SET_GROUPS.flatMap(g => g.items).filter(([pg, l]) => l.toLowerCase().includes(q) || (SET_PAGES[pg] || []).some(p => (SET_LABELS[pg] || '').length && p && document.querySelector(`.cfg-sec[data-pg='${p}'] h3`)?.textContent.toLowerCase().includes(q)));
   nav.innerHTML = hits.length
     ? `<div class="cg-h"><span>搜索结果（${hits.length}）</span></div>` +
       hits.map(([pg, label]) => `<div class="cn-i ${pg === setPage ? 'on' : ''}" data-page="${pg}" onclick="switchSetPage('${pg}')">${escapeHtml(label)}</div>`).join('')
     : '<div class="cg-h"><span>无匹配设置项</span></div>';
 }
 function switchSetPage(pg) {
-  setPage = pg || 'appearance';
+  setPage = pg || 'overview';
   document.querySelectorAll('#setNav .cn-i').forEach(b => b.classList.toggle('on', b.dataset.page === setPage));
-  document.querySelectorAll('.c-main .cfg-sec').forEach(s => s.classList.toggle('show', s.dataset.pg === setPage));
+  // 一键展示该导航项挂载的全部原生设置页（原表单逻辑不变）
+  const pages = SET_PAGES[setPage] || [setPage];
+  document.querySelectorAll('.c-main .cfg-sec').forEach(s => s.classList.toggle('show', pages.includes(s.dataset.pg)));
   const crumb = document.getElementById('setCrumb');
   if (crumb) {
     const grp = SET_GROUPS.find(g => g.items.some(([k]) => k === setPage));
     crumb.textContent = `${grp ? grp.g : '设置'} / ${SET_LABELS[setPage] || setPage}`;
   }
-  if (setPage === 'cloud') loadCloudLinks();
-  if (setPage === 'about') renderDiag();
-  if (setPage === 'models' || setPage === 'dsh') loadModelHub();
-  if (setPage === 'cross' || setPage === 'rustdesk') loadRemoteNative();
-  if (setPage === 'engines') loadComputerUse();
-  if (setPage === 'bots') loadBotSettings();
+  if (setPage === 'overview') renderSetOverview();
+  if (setPage === 'usage') renderSetUsage();
+  if (pages.includes('cloud')) loadCloudLinks();
+  if (pages.includes('about')) renderDiag();
+  if (pages.includes('models') || pages.includes('dsh')) loadModelHub();
+  if (pages.includes('cross') || pages.includes('rustdesk')) loadRemoteNative();
+  if (pages.includes('engines')) loadComputerUse();
+  if (pages.includes('bots')) loadBotSettings();
+}
+async function renderSetOverview() {
+  const box = document.getElementById('ovBody');
+  if (!box) return;
+  let ver = '', bots = [], groups = [];
+  try { ver = (await (await fetch(`/api/version${P()}`)).json()).version || ''; } catch (e) {}
+  try { const d = await (await fetch(`/api/bots${P()}`)).json(); bots = d.bots || []; groups = d.groups || []; } catch (e) {}
+  const devs = (typeof state !== 'undefined' && state.devices) ? state.devices : [];
+  const on = devs.filter(d => d.online !== false).length;
+  const bound = bots.filter(b => b.device_id).length;
+  const plugins = (typeof xExt !== 'undefined' && xExt.plugins) ? xExt.plugins.length : '';
+  box.innerHTML = `
+  <div class="ov-cap">设备舰队</div><div class="ov-cards">
+    <div class="ov-card" onclick="switchSetPage('fleet')"><div class="ov-em">🖥</div><b>${on || devs.length || 0} 台在线</b><span>共 ${devs.length} 台 · 桌面墙可控</span></div>
+    <div class="ov-card" onclick="switchSetPage('engines')"><div class="ov-em">🛠</div><b>操作引擎</b><span>Cua 原生 · Playwright 网页</span></div>
+    <div class="ov-card" onclick="switchSetPage('connect')"><div class="ov-em">🔗</div><b>远控连接</b><span>CrossDesk · RustDesk · 云中继</span></div>
+  </div>
+  <div class="ov-cap">BOT 团队</div><div class="ov-cards">
+    ${bots.slice(0, 4).map(b => `<div class="ov-card ov-bot" onclick="switchSetPage('team')"><div class="ov-em">${b.avatar || '🤖'}</div><b>${escapeHtml(b.name)}</b><span>${escapeHtml((b.model || '默认模型') + (b.device_id ? ' · → ' + b.device_id : ''))}</span></div>`).join('')}
+    <div class="ov-card ov-add" onclick="switchSetPage('team')"><div class="ov-em">＋</div><b>新 Bot</b><span>&nbsp;</span></div>
+  </div>
+  <div class="ov-cap">运行状态</div><div class="ov-cards">
+    <div class="ov-card" onclick="switchSetPage('models')"><small>⚡ 模型 ›</small><div class="ov-big">${(typeof xExt !== 'undefined' && xExt.providers) ? xExt.providers.length : ''} <small>供应商</small></div></div>
+    <div class="ov-card" onclick="switchSetPage('market_ext')"><small>🧩 插件 ›</small><div class="ov-big">${plugins} <small>项能力</small></div></div>
+    <div class="ov-card" onclick="switchSetPage('team')"><small>👥 团队 ›</small><div class="ov-big">${bots.length} <small>BOT · ${groups.length} 群 · 绑定 ${bound}</small></div></div>
+    <div class="ov-card" onclick="switchSetPage('usage')"><small>📈 用量 ›</small><div class="ov-big" id="ovUsageN">— <small>任务</small></div><span style="font-size:9.5px;color:var(--mut)">看门狗 5 分钟巡检</span></div>
+    <div class="ov-card" onclick="switchSetPage('security_perms')"><small>🔑 安全 ›</small><div class="ov-big" style="font-size:13px">审计开启</div><span style="font-size:9.5px;color:var(--mut)">口令 · sharecode · AES-256</span></div>
+    <div class="ov-card" onclick="switchSetPage('appearance')"><small>🎨 外观 ›</small><div class="ov-big" style="font-size:13px">${document.documentElement.dataset.theme === 'light' ? '浅色' : '深色'} <small>主题</small></div></div>
+  </div>
+  <div class="ov-ver">⚡ ${escapeHtml(ver || '中控台')} · 每项卡片可点击直达对应设置</div>`;
+}
+async function renderSetUsage() {
+  const box = document.getElementById('usageBody');
+  if (!box) return;
+  let tasks = [];
+  try { tasks = (await (await fetch(`/api/bots/tasks${P()}`)).json()).tasks || []; } catch (e) {}
+  const done = tasks.filter(t => t.state === 'done').length, run = tasks.filter(t => ['running', 'dispatched'].includes(t.state)).length,
+    pend = tasks.filter(t => ['pending_approval', 'pending'].includes(t.state)).length, fail = tasks.filter(t => t.state === 'failed').length;
+  box.innerHTML = `
+  <div class="ov-cap">BOT 任务用量（累计）</div><div class="ov-cards">
+    <div class="ov-card"><div class="ov-big">${tasks.length} <small>总任务</small></div><span style="font-size:9.5px;color:var(--mut)">分派到设备与 BOT 的全部任务</span></div>
+    <div class="ov-card"><div class="ov-big" style="color:var(--ok,#3ecf8e)">${done} <small>完成</small></div><span style="font-size:9.5px;color:var(--mut)">已执行成功</span></div>
+    <div class="ov-card"><div class="ov-big">${run} <small>运行中</small></div><span style="font-size:9.5px;color:var(--mut)">设备 Agent / 引擎执行</span></div>
+    <div class="ov-card"><div class="ov-big" style="color:var(--warn,#e8b34b)">${pend} <small>待审批</small></div><span style="font-size:9.5px;color:var(--mut)">敏感操作等待确认</span></div>
+    <div class="ov-card"><div class="ov-big" style="color:var(--err,#ff6b6b)">${fail} <small>失败</small></div><span style="font-size:9.5px;color:var(--mut)">看门狗会自动重试</span></div>
+  </div>
+  <div class="ov-cap">说明</div>
+  <div class="ov-note">模型 Token 用量由各供应商控制台统计（DeepSeek / GLM / Qwen 等免费与付费渠道分开计费），中控台不存储密钥明文；任务流水与审计见「账户与安全」。定时任务由 BOT 看门狗每 5 分钟巡检一次。</div>`;
+  const ov = document.getElementById('ovUsageN');
+  if (ov) ov.innerHTML = `${tasks.length} <small>任务</small>`;
 }
 
 /* ---------- V0.1.2 方案 A 电脑操作引擎（Cua Driver + Playwright MCP）---------- */
@@ -1633,8 +1720,8 @@ async function openSettings(pg) {
     loadQr();
   } catch (e) { document.getElementById('saveMsg').textContent = '配置加载失败：' + e; }
   buildSetNav();
-  switchSetPage(pg || 'appearance');
-  loadExt().then(() => { loadAppearance(); renderDiag(); });
+  switchSetPage(pg || 'overview');
+  loadExt().then(() => { loadAppearance(); renderDiag(); if (setPage === 'overview') renderSetOverview(); });
   loadCloudLinks();
 }
 
