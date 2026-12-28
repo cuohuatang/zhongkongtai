@@ -50,9 +50,13 @@ let authMode = 'login';
 function authOpen(mode) {
   const g = document.getElementById('authGate');
   g.hidden = false;
+  authTab(mode || 'login');   // 先同步落地默认页，避免用户点击被异步回填覆盖
   fetch('/api/auth/status').then(r => r.json()).then(d => {
-    authTab(mode || (d.has_users ? 'login' : 'reg'));
-  }).catch(() => authTab(mode || 'login'));
+    if (mode || authMode !== 'login') return;   // 用户已手动切换视图，不覆盖
+    if (['agUser','agPass','agEmail','agCode','agNewPass']
+        .some(id => (document.getElementById(id)?.value || '').trim())) return; // 已输入内容也不覆盖
+    if (!d.has_users) authTab('reg');           // 仅首次无账号时默认落注册页
+  }).catch(() => {});
 }
 function authTab(m) {
   authMode = m;

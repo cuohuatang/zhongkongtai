@@ -151,9 +151,13 @@ def check_auth(password: str | None):
         if key and cloud_links.valid_api_key(key):
             return
         # 用户登录令牌（懒猪官报价器原生语义移植）
+        # 注意：反向代理网关注入的 Authorization 可能不是用户令牌，
+        # 因此头令牌校验失败时继续回退到 ?token= 查询参数（whoami 同理）。
         t = _bearer_token(req)
-        if t:
-            chk = user_auth.check_token(t)
+        for cand in (t, req.query_params.get("token", "").strip()):
+            if not cand:
+                continue
+            chk = user_auth.check_token(cand)
             if chk["reason"] == "ok":
                 u = user_auth._users.get(chk["user"]["id"]) or {}
                 if u.get("is_active", True):
@@ -166,9 +170,10 @@ def auth_user(password: str | None) -> dict | None:
     if password is not None and password == PASSWORD:
         return {"id": "admin", "username": "管理员", "role": "admin"}
     req = _cur_request.get()
-    t = _bearer_token(req)
-    if t:
-        chk = user_auth.check_token(t)
+    for cand in (_bearer_token(req), req.query_params.get("token", "").strip() if req is not None else ""):
+        if not cand:
+            continue
+        chk = user_auth.check_token(cand)
         if chk["reason"] == "ok":
             return chk["user"]
     return None
