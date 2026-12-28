@@ -208,3 +208,146 @@ def admin_delete_user(uid: str) -> bool:
 
 # 兼容旧调用
 _secret_key()
+
+
+# ---------- 邮箱验证码（注册激活 / 找回密码） ----------
+import re as _re
+from . import email_service as _mail
+
+CODE_TTL_SEC = 600          # 10 分钟
+CODE_RESEND_SEC = 60        # 重发冷却
+CODE_MAX_TRIES = 5          # 校验错误上限
+MAIL_CODES_FILE = os.path.join(DATA_DIR, "mail_codes.json")
+_codes: dict[str, dict[str, Any]] = {}   # key: f"{email}|{purpose}"
+_codes_dirty = False
+
+_EMAIL_RE = _re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def valid_email(email: str) -> bool:
+    return bool(_EMAIL_RE.match((email or "").strip()))
+
+
+def _codes_load() -> None:
+    global _codes
+    if os.path.exists(MAIL_CODES_FILE):
+        try:
+            _codes = json.load(open(MAIL_CODES_FILE, encoding="utf-8"))
+        except Exception:
+            _codes = {}
+
+
+def _codes_save() -> None:
+    global _codes_dirty
+    try:
+        json.dump(_codes, open(MAIL_CODES_FILE, "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception:
+        pass
+    _codes_dirty = False
+
+
+def _gc_codes() -> None:
+    now = time.time()
+    for k in [k for k, v in _codes.items() if now > v.get("exp", 0)]:
+        _codes.pop(k, None)
+
+
+def send_email_code(email: str, purpose: str) -> dict[str, Any]:
+    """生成并发送验证码。purpose: register / reset。返回 {ok, error?, dev_code?}。"""
+    email = (email or "").strip().lower()
+    if not valid_email(email):
+        return {"ok": False, "error": "邮箱格式不正确"}
+    if purpose not in ("register", "reset"):
+        return {"ok": False, "error": "未知验证类型"}
+    if purpose == "reset":
+        with _lock:
+            if _secret is None:
+                _load()
+            if not any((u.get("email") or "").lower() == email for u in _users.values()):
+                return {"ok": False, "error": "该邮箱未绑定任何账号"}
+    with _lock:
+        if _secret is None:
+            _load()
+        if purpose == "register" and any((u.get("email") or "").lower() == email for u in _users.values()):
+            return {"ok": False, "error": "该邮箱已被其他账号绑定"}
+    if not _codes and os.path.exists(MAIL_CODES_FILE):
+        _codes_load()
+    _gc_codes()
+    key = f"{email}|{purpose}"
+    now = time.time()
+    prev = _codes.get(key)
+    if prev and now < prev.get("sent_at", 0) + CODE_RESEND_SEC:
+        wait = int(prev["sent_at"] + CODE_RESEND_SEC - now) + 1
+        return {"ok": False, "error": f"发送过于频繁，请 {wait} 秒后再试"}
+    code = f"{secrets.randbelow(1000000):06d}"
+    r = _mail.send_code_mail(email, code, purpose)
+    if not r.get("ok"):
+        return r
+    _codes[key] = {"code": code, "purpose": purpose, "tries": 0,
+                   "sent_at": now, "exp": now + CODE_TTL_SEC}
+    _codes_save()
+    out: dict[str, Any] = {"ok": True, "ttl": CODE_TTL_SEC, "resend_after": CODE_RESEND_SEC}
+    if os.environ.get("ZK_MAIL_DEBUG") == "1":   # 仅调试环境回显验证码，生产不开
+        out["dev_code"] = code
+    return out
+
+
+def verify_email_code(email: str, code: str, purpose: str, consume: bool = True) -> dict[str, Any]:
+    email = (email or "").strip().lower()
+    key = f"{email}|{purpose}"
+    if not _codes and os.path.exists(MAIL_CODES_FILE):
+        _codes_load()
+    _gc_codes()
+    row = _codes.get(key)
+    if not row or row.get("purpose") != purpose:
+        return {"ok": False, "error": "请先获取验证码"}
+    if time.time() > row.get("exp", 0):
+        _codes.pop(key, None)
+        _codes_save()
+        return {"ok": False, "error": "验证码已过期，请重新获取"}
+    if row.get("tries", 0) >= CODE_MAX_TRIES:
+        _codes.pop(key, None)
+        _codes_save()
+        return {"ok": False, "error": "错误次数过多，请重新获取验证码"}
+    if not hmac.compare_digest((code or "").strip(), row["code"]):
+        row["tries"] = row.get("tries", 0) + 1
+        _codes_save()
+        return {"ok": False, "error": "验证码错误"}
+    if consume:
+        _codes.pop(key, None)
+        _codes_save()
+    return {"ok": True}
+
+
+def register_user_v2(username: str, password: str, email: str, email_code: str) -> dict[str, Any]:
+    """带邮箱激活的注册：先验码后落库（注册成功即视为邮箱已激活）。"""
+    email = (email or "").strip().lower()
+    if not valid_email(email):
+        return {"ok": False, "error": "请输入正确的邮箱地址"}
+    chk = verify_email_code(email, email_code, "register")
+    if not chk.get("ok"):
+        return chk
+    return register_user(username, password, email=email)
+
+
+def forgot_password(email: str) -> dict[str, Any]:
+    """向已绑定邮箱发送找回密码验证码。"""
+    return send_email_code(email, "reset")
+
+
+def reset_password_by_email(email: str, code: str, new_password: str) -> dict[str, Any]:
+    email = (email or "").strip().lower()
+    if len(new_password or "") < 6:
+        return {"ok": False, "error": "新密码至少 6 位"}
+    chk = verify_email_code(email, code, "reset")
+    if not chk.get("ok"):
+        return chk
+    with _lock:
+        if _secret is None:
+            _load()
+        row = next((u for u in _users.values() if (u.get("email") or "").lower() == email), None)
+        if not row:
+            return {"ok": False, "error": "该邮箱未绑定任何账号"}
+        row["password_hash"] = hash_password(new_password)
+        _save()
+    return {"ok": True, "user": _public(row)}

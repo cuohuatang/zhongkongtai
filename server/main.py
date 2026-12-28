@@ -183,12 +183,56 @@ class UserCredentials(_BM):
     password: str
 
 
+class UserRegisterBody(_BM):
+    username: str
+    password: str
+    email: str
+    email_code: str
+
+
+class EmailCodeBody(_BM):
+    email: str
+    purpose: str = "register"
+
+
+class PasswordResetBody(_BM):
+    email: str
+    code: str
+    new_password: str
+
+
+@app.post("/api/auth/send-code")
+def auth_send_code(body: EmailCodeBody):
+    """发送邮箱验证码（register=注册激活 / reset=找回密码），60 秒重发冷却。"""
+    r = user_auth.send_email_code(body.email, body.purpose)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("error", "发送失败"))
+    out = {"ok": True, "ttl": r.get("ttl"), "resend_after": r.get("resend_after")}
+    if r.get("dev_code"):
+        out["dev_code"] = r["dev_code"]
+    return out
+
+
 @app.post("/api/auth/register")
-def auth_register(body: UserCredentials):
-    r = user_auth.register_user(body.username, body.password)
+def auth_register(body: UserRegisterBody):
+    r = user_auth.register_user_v2(body.username, body.password, body.email, body.email_code)
     if not r.get("ok"):
         raise HTTPException(status_code=400, detail=r.get("error", "注册失败"))
     return {"ok": True, "user": r["user"], "token": r["token"]}
+
+
+@app.post("/api/auth/forgot-password")
+def auth_forgot(body: EmailCodeBody):
+    body.purpose = "reset"
+    return auth_send_code(body)
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_by_email(body: PasswordResetBody):
+    r = user_auth.reset_password_by_email(body.email, body.code, body.new_password)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("error", "重置失败"))
+    return {"ok": True}
 
 
 @app.post("/api/auth/login")
@@ -211,8 +255,9 @@ def auth_whoami(token: str | None = None):
 
 @app.get("/api/auth/status")
 def auth_status():
-    """登录页探测：是否已有账号（无账号 → 前端默认落注册页）。"""
-    return {"has_users": user_auth.user_count() > 0, "count": user_auth.user_count()}
+    """登录页探测：是否已有账号 + 邮箱服务是否启用。"""
+    return {"has_users": user_auth.user_count() > 0, "count": user_auth.user_count(),
+            "mail_enabled": user_auth._mail.mail_enabled()}
 
 
 @app.get("/api/auth/users")

@@ -56,27 +56,92 @@ function authOpen(mode) {
 }
 function authTab(m) {
   authMode = m;
-  document.getElementById('agTabLogin').style.background = m === 'login' ? 'var(--panel2,#1a2440)' : 'transparent';
-  document.getElementById('agTabReg').style.background = m === 'reg' ? 'var(--panel2,#1a2440)' : 'transparent';
-  document.getElementById('agGo').textContent = m === 'login' ? '登 录' : '注 册';
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('agTabs', m !== 'forgot');
+  show('agRowUser', m !== 'forgot');
+  show('agRowPass', m !== 'forgot');
+  show('agRowEmail', m !== 'login');
+  show('agRowCode', m !== 'login');
+  show('agRowNew', m === 'forgot');
+  show('agLinkForgot', m === 'login');
+  show('agLinkPwd', m !== 'forgot');
+  show('agLinkBack', m === 'forgot');
+  const tl = document.getElementById('agTabLogin'), tr = document.getElementById('agTabReg');
+  if (tl) tl.style.background = m === 'login' ? 'var(--panel2,#1a2440)' : 'transparent';
+  if (tr) tr.style.background = m === 'reg' ? 'var(--panel2,#1a2440)' : 'transparent';
+  const sub = document.querySelector('#authGate [data-sub]');
+  if (sub) sub.textContent = m === 'reg' ? '邮箱验证码激活后即可管理你的设备舰队'
+                          : m === 'forgot' ? '输入绑定邮箱与验证码即可重置密码'
+                          : '登录后管理你的设备舰队与 BOT 团队';
+  document.getElementById('agGo').textContent = m === 'login' ? '登 录' : m === 'forgot' ? '重置密码' : '注 册';
   document.getElementById('agErr').textContent = '';
+}
+function authGo() { authMode === 'forgot' ? authForgotSubmit() : authSubmit(); }
+var agTimer = null;
+async function authSendCode() {
+  const email = (document.getElementById('agEmail').value || '').trim();
+  const btn = document.getElementById('agSend'), err = document.getElementById('agErr');
+  err.textContent = '';
+  if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)) { err.textContent = '请输入正确的邮箱地址'; return; }
+  btn.disabled = true; btn.textContent = '发送中…';
+  try {
+    const purpose = authMode === 'forgot' ? 'reset' : 'register';
+    const r = await fetch('/api/auth/send-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, purpose }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = d.detail || '发送失败'; btn.disabled = false; btn.textContent = '发送验证码'; return; }
+    err.textContent = '';
+    err.style.color = 'var(--green,#3fb950)';
+    err.textContent = `验证码已发送至 ${email}（10 分钟内有效，注意查收垃圾邮件）`;
+    setTimeout(() => { err.textContent = ''; err.style.color = ''; }, 5000);
+  } catch (e) { err.textContent = '网络错误：' + e; btn.disabled = false; btn.textContent = '发送验证码'; return; }
+  let left = 60;
+  btn.textContent = `${left}s 后重发`;
+  agTimer = setInterval(() => {
+    left--;
+    if (left <= 0) { clearInterval(agTimer); agTimer = null; btn.disabled = false; btn.textContent = '发送验证码'; return; }
+    btn.textContent = `${left}s 后重发`;
+  }, 1000);
 }
 async function authSubmit() {
   const u = document.getElementById('agUser').value.trim();
   const p = document.getElementById('agPass').value;
   const err = document.getElementById('agErr');
-  if (!u || !p) { err.textContent = '请输入用户名和密码'; return; }
+  const body = { username: u, password: p };
+  if (authMode === 'reg') {
+    body.email = (document.getElementById('agEmail').value || '').trim();
+    body.email_code = (document.getElementById('agCode').value || '').trim();
+    if (!u || !p) { err.textContent = '请输入用户名和密码'; return; }
+    if (!body.email) { err.textContent = '请输入邮箱（用于激活账号）'; return; }
+    if (!body.email_code) { err.textContent = '请先获取并输入邮箱验证码'; return; }
+  } else if (!u || !p) { err.textContent = '请输入用户名和密码'; return; }
   const url = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { err.textContent = d.detail || '失败，请重试'; return; }
     authToken = d.token; me = d.user;
     sessionStorage.setItem('zk_token', authToken);
     sessionStorage.removeItem('zk_password');
     document.getElementById('authGate').hidden = true;
-    xToast(`欢迎${authMode === 'reg' ? '，账号已创建' : ''}，${d.user.username}（${d.user.role === 'admin' ? '管理员' : '成员'}）`);
+    xToast(`欢迎${authMode === 'reg' ? '，账号已激活创建' : ''}，${d.user.username}（${d.user.role === 'admin' ? '管理员' : '成员'}）`);
     password = ''; connect();
+  } catch (e) { err.textContent = '网络错误：' + e; }
+}
+async function authForgotSubmit() {
+  const email = (document.getElementById('agEmail').value || '').trim();
+  const code = (document.getElementById('agCode').value || '').trim();
+  const np = document.getElementById('agNewPass').value;
+  const err = document.getElementById('agErr');
+  if (!email) { err.textContent = '请输入绑定邮箱'; return; }
+  if (!code) { err.textContent = '请先获取并输入验证码'; return; }
+  if ((np || '').length < 6) { err.textContent = '新密码至少 6 位'; return; }
+  try {
+    const r = await fetch('/api/auth/reset-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code, new_password: np }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = d.detail || '重置失败'; return; }
+    err.style.color = 'var(--green,#3fb950)';
+    err.textContent = '密码已重置，请用新密码登录';
+    setTimeout(() => { err.textContent = ''; err.style.color = ''; authTab('login'); }, 1200);
   } catch (e) { err.textContent = '网络错误：' + e; }
 }
 function authUsePwd() {
