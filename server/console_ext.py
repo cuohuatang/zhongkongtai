@@ -220,7 +220,7 @@ def export_backup(password: str | None = None):
     _auth(password)
     from . import cloud_links
     return {
-        "ok": True, "version": "V0.1.5", "config": load_console(),
+        "ok": True, "version": "V0.1.6", "config": load_console(),
         "cloud_links": [_sanitize_cloud(x) for x in cloud_links._load()["links"]],
     }
 
