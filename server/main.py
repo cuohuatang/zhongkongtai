@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import bot_hub, cloud_links, computer_use, config_store, console_ext, console_mcp, dsh, dsbot_bridge, dsbot_fleet, fleet_state, model_hub, plugins, power, remote_native, updater, user_auth
+from . import bot_hub, cloud_links, computer_use, config_store, console_ext, console_mcp, dispatch, dsh, dsbot_bridge, dsbot_fleet, fleet_state, model_hub, plugins, power, remote_native, shop_steward, updater, user_auth, workspaces
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -95,18 +95,24 @@ async def lifespan(app: FastAPI):
     cloud_links.start_monitor()
     task = asyncio.create_task(sweep_loop())
     watchdog = asyncio.create_task(bot_watchdog_loop())
-    dsbot_state = await dsbot_bridge.start()
+    active_ws = workspaces.load()["active"]
+    dsbot_state = await dsbot_bridge.start(data_dir=workspaces.data_dir(active_ws, "chief"))
     if not dsbot_state.get("ok"):
         print("[dsbot] native bridge not ready:", dsbot_state.get("error"), flush=True)
-    # 方案 A：常驻角色 Host 池（ops/team/sandbox），不触碰原 chief 入口
+    # 方案 A：常驻角色 Host 池（ops/team/sandbox），不触碰原 chief 入口；按当前项目独立 DSH_HOME
     try:
-        fleet_rows = await dsbot_fleet.start_all()
-        print("[dsbot-fleet] ready:", [(r["role"], r["ready"]) for r in fleet_rows], flush=True)
+        fleet_rows = await dsbot_fleet.start_all(
+            data_dirs={r: workspaces.data_dir(active_ws, r) for r in dsbot_fleet.pools()})
+        print("[dsbot-fleet] ready:", [(r["role"], r["ready"]) for r in fleet_rows],
+              "workspace:", active_ws, flush=True)
     except Exception as e:
         print("[dsbot-fleet] start failed:", e, flush=True)
+    # 章鱼小店：后台幂等预置四个中文伙计 + 静默巡检，用户零配置
+    steward = shop_steward.start_maintenance()
     yield
     task.cancel()
     watchdog.cancel()
+    steward.cancel()
     await dsbot_fleet.stop_all()
     await dsbot_bridge.stop()
 
@@ -124,7 +130,7 @@ async def bot_watchdog_loop() -> None:
             pass
 
 
-app = FastAPI(title="章鱼中控台", version="0.1.8", lifespan=lifespan)
+app = FastAPI(title="章鱼中控台", version="0.1.9", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
@@ -847,6 +853,8 @@ app.include_router(cloud_links.router)
 app.include_router(model_hub.router)
 app.include_router(remote_native.router)
 app.include_router(console_mcp.router)
+app.include_router(workspaces.router)
+app.include_router(dispatch.router)
 # 角色 Host 通配路由须先于 chief 的 /dsbot/{path:path} 注册
 app.include_router(dsbot_fleet.router)
 app.include_router(dsbot_bridge.router)

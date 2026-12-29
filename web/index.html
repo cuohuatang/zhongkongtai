@@ -8,7 +8,7 @@
 <link rel="icon" href="/static/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/logo.png">
 <meta name="theme-color" content="#4d6bfe">
-<link rel="stylesheet" href="/static/style.css?v=0.1.8">
+<link rel="stylesheet" href="/static/style.css?v=0.1.9">
 </head>
 <body>
 <header>
@@ -21,7 +21,7 @@
     <button class="hdv" data-view="deck" onclick="switchView('deck')" title="数据看板">📊 数据看板</button>
   </div>
   <span class="hdsp"></span>
-  <button class="zk-host-badge" id="zkHostBadge" onclick="openSettings('dsbot_hosts')" title="DSH Host 角色池（方案 A 增量）">🐙 Host —</button>
+  <button class="zk-host-badge" id="zkHostBadge" onclick="openSettings('dsbot_hosts')" title="章鱼小店 · 后台自动维护状态">🐙 章鱼小店</button>
   <div class="cloud-ind" id="cloudInd" hidden onclick="openSettings('cloud')" title="当前云服务器连接"></div>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
   <button class="mic" id="micBtn" onclick="toggleVoice()" title="语音输入">🎙</button>
@@ -356,28 +356,17 @@
             <div id="diagPanel" class="cfg-list"></div>
           </section>
 
-          <!-- 21 DSH Host 编排（方案 A 增量：只增不减，原生多 Host 角色池） -->
+          <!-- 21 章鱼小店 · 后台自动维护状态（只读，用户零配置） -->
           <section class="cfg-sec" data-pg="dsbot_hosts">
-            <h3>🐙 DSH Host 编排 · 原生多宿主</h3>
-            <p class="cfg-tip">源码优先、不重写：每个角色均 fork DS-Bot 原生 host.mjs，独立 DSH_HOME / 端口 / token；原 /dsbot/ 主入口与全部既有设置保持不变。</p>
-            <div class="cfg-line"><label>角色池状态</label>
+            <h3>🐙 章鱼小店 · 后台自动维护</h3>
+            <p class="cfg-tip">店长总管、库管、班长、试菜间由后台自动协同，新增设备自动写入后台配置；此处仅显示运行状态，无需配置。其他项目直接使用 DSH BOT 原生功能并相互隔离。</p>
+            <div class="cfg-line"><label>伙计在岗</label>
               <div id="zkHostRows" class="zk-host-rows">检测中…</div>
             </div>
-            <div class="cfg-line"><label>中控台 MCP</label>
+            <div class="cfg-line"><label>后台接口</label>
               <span id="zkMcpInfo" class="cfg-hint">/api/console-mcp · 待检测</span>
               <button class="mini" onclick="loadHostPanel()">刷新</button>
-              <button class="mini" onclick="copyText(location.origin + '/api/console-mcp')">复制地址</button>
             </div>
-            <div class="cfg-line"><label>右栏 Host</label>
-              <span id="zkCurrentHost" class="cfg-hint">chief（原 /dsbot/ 入口）</span>
-              <button class="mini" onclick="zkSwitchHost('chief')">切回 chief</button>
-            </div>
-            <div class="cfg-line"><label>DS-Bot 侧栏插件</label>
-              <span id="zkPluginState" class="cfg-hint">console-bridge · 待用户在 DS-Bot 活动窗口批准</span>
-              <button class="mini" onclick="zkApproveBridge()">尝试批准</button>
-              <button class="mini" onclick="window.open('/dsbot/','_blank')">新窗口打开 DS-Bot 批准</button>
-            </div>
-            <div id="zkBridgeInfo" class="cfg-list"></div>
           </section>
 
           <div class="drawer-foot">
@@ -477,7 +466,7 @@
   <div class="splitter" id="xSplit" title="拖动调整右侧栏宽度"></div>
 
   <aside class="right-pane" id="rightPane">
-    <!-- V0.1.7：右侧栏统一为 DS-Bot 0.4.15 原生入口（源码优先，不重写）。
+    <!-- V0.1.7 起：右侧栏统一为 DS-Bot 0.4.15 原生入口（源码优先，不重写，原生 UI 一丝不动）。
          内嵌原生 Host 提供的完整界面与 API：DSH Agent 对话、+新建 Bot、新建群聊全部在原生侧栏承载。 -->
     <iframe id="dsbotFrame" class="dsbot-frame" src="/dsbot/" title="DS Bot 原生工作台"
       allow="clipboard-read; clipboard-write; fullscreen; microphone; autoplay"></iframe>
@@ -632,6 +621,6 @@
     <div class="hw-dialog-body" id="zkDialogBody"></div>
   </div>
 </div>
-<script src="/static/app.js?v=0.1.8"></script>
+<script src="/static/app.js?v=0.1.9"></script>
 </body>
 </html>

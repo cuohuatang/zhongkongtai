@@ -84,10 +84,15 @@ class RoleHost:
             if proc.poll() is not None:
                 self.state["ready"] = False
 
-    async def start(self, timeout: float = 45.0) -> dict:
+    async def start(self, timeout: float = 45.0, data_dir=None) -> dict:
         async with self._lock:
-            if self.state["ready"] and self.state["base"]:
+            target_dir = Path(data_dir) if data_dir is not None else self.data_dir
+            if self.state["ready"] and self.state["base"] and self.state.get("data_dir") == str(target_dir):
                 return self.summary()
+            if self.state["ready"]:
+                await self.stop()
+            self.data_dir = target_dir
+            self.state["data_dir"] = str(self.data_dir)
             if not (LAUNCHER.exists() and HOST_ENTRY.exists() and (UI_DIST / "index.html").exists()):
                 self.state["error"] = "DS-Bot 原生源码或构建产物缺失"
                 return self.summary()
@@ -169,10 +174,10 @@ def get(role: str) -> RoleHost | None:
     return pools().get(role)
 
 
-async def start_all() -> list[dict]:
+async def start_all(data_dirs: dict[str, str] | None = None) -> list[dict]:
     out = []
-    for host in pools().values():
-        out.append(await host.start())
+    for role, host in pools().items():
+        out.append(await host.start(data_dir=(data_dirs or {}).get(role)))
     return out
 
 
@@ -188,7 +193,7 @@ def list_hosts():
         "role": "chief", "desc": "主控 · 审批 · 编排（原 /dsbot/ 入口不变）",
         "ready": chief.get("ready", False), "pid": chief.get("pid", 0),
         "entry": "/dsbot/", "mcp": "/dsbot/mcp",
-        "data_dir": os.environ.get("ZK_DSBOT_DATA") or str(ROOT / "data" / "dsbot-home"),
+        "data_dir": chief.get("data_dir") or os.environ.get("ZK_DSBOT_DATA") or str(ROOT / "data" / "dsbot-home"),
         "version": chief.get("version", "0.4.15"), "error": chief.get("error", ""),
     }]
     rows.extend(h.summary() for h in pools().values())

@@ -29,7 +29,7 @@ def _check_auth(password: str | None = None):
 router = APIRouter()
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "zhongkongtai-console"
-SERVER_VERSION = "0.1.8"
+SERVER_VERSION = "0.1.9"
 MAX_RESULT_CHARS = 16000
 AUDIT_FILE = ROOT / "data" / "console_mcp_calls.jsonl"
 SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.:@-]+$")
@@ -105,6 +105,14 @@ TOOLS: dict[str, dict[str, Any]] = {
     "zk_list_cloud_links": {"m": "GET", "p": "/api/cloud/links", "desc": "列出云服务器 / 中继 / SSH 连接"},
     "zk_dsbot_status": {"m": "GET", "p": "/api/dsbot/status", "desc": "读取 DS-Bot 原生 Host 状态"},
     "zk_dsbot_hosts": {"m": "GET", "p": "/api/dsbot/hosts", "desc": "列出全部 DSH Host 角色池实例与健康状态"},
+
+    # V0.1.9：章鱼小店后台内部能力（用户零配置，界面不露出）
+    "zk_workspaces": {"m": "GET", "p": "/api/workspaces", "desc": "读取后台项目数据隔离状态（内部接口）"},
+    "zk_workspace_activate": {"m": "POST", "p": "/api/workspaces/{project_id}/activate", "desc": "后台切换项目数据目录（内部接口）",
+                              "props": {"project_id": _s("项目 ID（见 zk_workspaces）")}, "required": ["project_id"]},
+    "zk_dispatch_host": {"m": "POST", "p": "/api/dsbot/dispatch", "desc": "把中文指令派发给章鱼小店伙计（店长总管 / 库管 / 班长 / 试菜间）并带回执",
+                         "props": {"role": _s("目标伙计：店长总管 / 库管 / 班长 / 试菜间"), "instruction": _s("要交代的中文事项；新增设备会自动写入后台配置")},
+                         "required": ["role", "instruction"], "body": True},
 }
 
 

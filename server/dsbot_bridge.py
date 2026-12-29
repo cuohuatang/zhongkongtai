@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -26,14 +27,190 @@ UI_DIST = ROOT / "third_party" / "DS-Bot-feicraft" / "app" / "ui" / "dist"
 HOST_ENTRY = ROOT / "third_party" / "DS-Bot-feicraft" / "app" / "src" / "host.mjs"
 
 router = APIRouter()
-_STATE: dict = {"base": "", "token": "", "ready": False, "pid": 0, "version": "0.4.15", "error": ""}
+_STATE: dict = {"base": "", "token": "", "ready": False, "pid": 0, "version": "0.4.15", "error": "", "data_dir": ""}
 _PROC: subprocess.Popen | None = None
 _READER: asyncio.Task | None = None
 _LOCK = asyncio.Lock()
+_CHIEF_MAIN_SESSION: str = ""  # 仅 Chief 主会话走后台中文自动派单；其他项目原生透传
+
+
+def _remember_main_session(value: dict) -> None:
+    """从原生 state view 记住 Chief 主会话 ID，用于区分「店长总管」与其他原生项目。"""
+    global _CHIEF_MAIN_SESSION
+    if not isinstance(value, dict):
+        return
+    main_ids = value.get("mainBotIds") or []
+    bots = value.get("bots")
+    if not main_ids:
+        return
+    main_id = str(main_ids[0])
+    bot = None
+    if isinstance(bots, list):
+        bot = next((b for b in bots if isinstance(b, dict) and str(b.get("id")) == main_id), None)
+    elif isinstance(bots, dict):
+        bot = bots.get(main_id)
+    if isinstance(bot, dict) and bot.get("sessionId"):
+        _CHIEF_MAIN_SESSION = str(bot["sessionId"])
+    else:
+        _CHIEF_MAIN_SESSION = main_id
 
 HOP_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "keep-alive",
                "upgrade", "proxy-authenticate", "proxy-authorization", "te", "trailer",
                "content-encoding", "origin", "referer"}
+
+# 章鱼中控台统一登录态 Cookie（由中控台登录/注册成功后下发，DS-Bot iframe 同源携带）
+ZK_AUTH_COOKIE = "zk_auth_token"
+
+
+def unified_cloud_auth(request: Request) -> dict:
+    """把章鱼中控台登录身份映射为 DS-Bot 原生 cloudAuthView，实现一个大系统一套账号。
+
+    不修改 DS-Bot 上游任何源码：仅在代理层替换原生 cloud-auth-* 与 state.cloudAuth 响应，
+    因此 DS-Bot 原生侧栏「登录 / 退出 / 账户」按钮全部保留，背后统一走中控台身份。
+    """
+    token = request.cookies.get(ZK_AUTH_COOKIE) or ""
+    user = None
+    if token.startswith("legacy:"):
+        import hmac
+        from . import main as _main
+        if hmac.compare_digest(token[7:], _main.PASSWORD):
+            user = {"id": "admin", "username": "管理员", "role": "admin"}
+    elif token:
+        try:
+            from .user_auth import check_token
+            chk = check_token(token)
+            if chk.get("reason") == "ok":
+                user = chk.get("user")
+        except Exception:
+            user = None
+    return {
+        "issuer": "zhongkongtai",
+        "signedIn": user is not None,
+        "sessionExpired": False,
+        "user": ({
+            "id": user.get("id"),
+            "username": user.get("username"),
+            "displayName": user.get("username"),
+            "name": user.get("username"),
+            "role": user.get("role", "member"),
+            "provider": "zhongkongtai",
+            "source": "章鱼中控台统一账号",
+        } if user else None),
+        # 不上架 Google/GitHub 等外部 provider：登录注册统一由章鱼中控台承载
+        "providers": [],
+        "providersReachable": False,
+        "pending": None,
+        "unified": True,
+    }
+
+
+# DS-Bot 原生账户菜单里的云登录按钮文案 -> 章鱼中控台统一登录文案
+_UNIFIED_JS = """(function(){
+  if(window.__zkUnifiedAuthPatched) return; window.__zkUnifiedAuthPatched=true;
+  var LABELS={'登录 DS Bot':'登录章鱼中控台','Sign in to DS Bot':'登录章鱼中控台',
+    'Sign out':'退出章鱼中控台','退出登录':'退出章鱼中控台'};
+  function bind(el,isLogin){
+    if(!el||el.getAttribute('data-zk-auth-bound')==='1') return;
+    el.setAttribute('data-zk-auth-bound','1');
+    el.addEventListener('click',function(ev){
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      try{window.parent.postMessage({type:isLogin?'zk-unified-login':'zk-unified-logout'},'*')}catch(e){}
+    },true);
+  }
+  function patch(){
+    if(!document.body) return;
+    var tw=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n;
+    while((n=tw.nextNode())){
+      var t=(n.nodeValue||'').trim();
+      if(!Object.prototype.hasOwnProperty.call(LABELS,t)) continue;
+      var isLogin=t.indexOf('登录')>=0 || t.indexOf('Sign in')>=0;
+      var el=n.parentElement;
+      while(el && !/^(BUTTON|A)$/.test(el.tagName) && el.getAttribute('role')!=='menuitem' && el.parentElement) el=el.parentElement;
+      bind(el,isLogin);
+      // 直接替换文本节点，完整保留原生图标与用户名结构
+      n.nodeValue=(n.nodeValue||'').replace(t,LABELS[t]);
+      if(el) el.setAttribute('data-zk-patched','1');
+    }
+  }
+  var busy=false;
+  function schedule(){
+    if(busy) return; busy=true;
+    setTimeout(function(){busy=false; patch()},60);
+  }
+  document.addEventListener('click',patch,true);
+  document.addEventListener('click',patch,false);
+  if(window.MutationObserver){
+    new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+  }
+  setInterval(patch,1000);
+  setTimeout(patch,600);
+})();
+"""
+
+
+# Chief 统一派单结果卡片（只增不减，插在 Chief 同一对话流里；同源外部脚本绕过原生 CSP）
+_DISPATCH_JS = """(function(){
+  if(window.__zkDispatchPatched) return; window.__zkDispatchPatched=true;
+  var orig=window.fetch;
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+  function card(d){
+    if(!d||d.ok===false&&!d.error) return;
+    document.querySelectorAll('[data-zk-dispatch-card]').forEach(function(el){if(el.dataset.zkId===String(d.ts)+d.role)el.remove()});
+    var box=document.createElement('div');
+    box.setAttribute('data-zk-dispatch-card','1');
+    box.dataset.zkId=String(d.ts)+d.role;
+    box.style.cssText='max-width:640px;margin:10px auto;padding:12px 14px;background:#ffffff;color:#111827;border:1.5px solid #2563eb;border-left:4px solid #2563eb;border-radius:10px;font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.06)';
+    var cn=d.role_cn||d.role||'伙计';
+    var dev=(d.devices||[]).map(function(x){return x.name+(x.ip?'（'+x.ip+'）':'')}).join('、');
+    box.innerHTML='<div style="font-weight:700;color:#1e3a8a">🐙 店长总管 · 已安排 '+esc(cn)+'</div>'
+      +'<div style="margin-top:5px;color:#374151"><b>交代事项：</b>'+esc(d.instruction)+'</div>'
+      +'<div style="margin-top:5px;color:#374151"><b>办理回执：</b>'+esc(d.reply||d.error||'已安排，正在办理')+'</div>'
+      +(dev?'<div style="margin-top:5px;color:#047857"><b>后台配置：</b>已自动写入 '+esc(dev)+'</div>':'');
+    var anchor=null,tw=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n,needle=String(d.instruction||'').slice(0,10);
+    while((n=tw.nextNode())){if(needle&&(n.nodeValue||'').indexOf(needle)>=0){anchor=n.parentElement;while(anchor&&anchor.parentElement&&anchor!==document.body&&!/bubble|message|turn|row|item/i.test((anchor.className||'')+' '+(anchor.getAttribute('data-testid')||''))) anchor=anchor.parentElement;break}}
+    if(anchor&&anchor.parentElement) anchor.insertAdjacentElement('afterend',box);
+    else {var host=document.querySelector('main,[role=main],#root')||document.body;host.appendChild(box)}
+    box.scrollIntoView({block:'nearest'});
+    try{window.parent.postMessage({type:'zk-dispatch-result',data:d},'*')}catch(e){}
+  }
+  window.fetch=function(){
+    var args=Array.prototype.slice.call(arguments),req=args[0],body=args[1]&&args[1].body;
+    return orig.apply(this,args).then(function(res){
+      var isBot=typeof req==='string'?req.indexOf('/api/bot')>=0:(req&&req.url&&req.url.indexOf('/api/bot')>=0);
+      if(!isBot||!body||!res||!res.ok) return res;
+      try{
+        var p=JSON.parse(typeof body==='string'?body:'{}');
+        if(p.endpoint!=='send') return res;
+        var copy=res.clone();
+        copy.json().then(function(j){if(j&&j.zkDispatch) card(j.zkDispatch)}).catch(function(){});
+      }catch(e){}
+      return res;
+    });
+  };
+})();
+"""
+
+
+@router.get("/dsbot/zk-unified-auth.js")
+def zk_unified_auth_js():
+    """同源外部脚本：统一登录文案与退出联动（绕过原生 CSP，零改上游构建产物）。"""
+    return Response(_UNIFIED_JS, media_type="application/javascript; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/dsbot/zk-dispatch.js")
+def zk_dispatch_js():
+    """同源外部脚本：Chief 派单回执卡片（零改上游构建产物）。"""
+    return Response(_DISPATCH_JS, media_type="application/javascript; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
+def _inject_unified_script(html: str) -> str:
+    if "zk-unified-auth.js" in html or "</head>" not in html:
+        return html
+    tags = ('<script src="/dsbot/zk-unified-auth.js" data-zk-unified-auth></script>'
+            '<script src="/dsbot/zk-dispatch.js" data-zk-dispatch></script></head>')
+    return html.replace("</head>", tags, 1)
 
 
 def _host_cookie_name(base: str) -> str:
@@ -93,18 +270,25 @@ async def _read_lines(proc: subprocess.Popen) -> None:
             _STATE["ready"] = False
 
 
-async def start() -> dict:
-    """随章鱼中控台 lifespan 启动 DS-Bot 原生 Host。缺源码或依赖时安全降级，不影响主服务。"""
+async def start(data_dir: str | Path | None = None) -> dict:
+    """随章鱼中控台 lifespan 启动 DS-Bot 原生 Host。缺源码或依赖时安全降级，不影响主服务。
+
+    项目工作空间切换时传入 data_dir，使 chief Host 指向该项目的独立 DSH_HOME。
+    """
     global _PROC, _READER
     async with _LOCK:
-        if available():
+        if available() and (data_dir is None or _STATE.get("data_dir") == str(data_dir)):
             return state()
+        if available() and data_dir is not None and _STATE.get("data_dir") != str(data_dir):
+            # 目录不同则先停旧实例，避免误判复用
+            await stop()
         if not (LAUNCHER.exists() and HOST_ENTRY.exists() and (UI_DIST / "index.html").exists()):
             _STATE["error"] = "DS-Bot 原生源码或构建产物缺失"
             return state()
         env = os.environ.copy()
         env.setdefault("ZK_DSBOT_PORT", "0")
-        env.setdefault("ZK_DSBOT_DATA", str(ROOT / "data" / "dsbot-home"))
+        env["ZK_DSBOT_DATA"] = str(data_dir or env.get("ZK_DSBOT_DATA") or (ROOT / "data" / "dsbot-home"))
+        _STATE["data_dir"] = env["ZK_DSBOT_DATA"]
         try:
             _PROC = subprocess.Popen(
                 ["node", str(LAUNCHER)],
@@ -210,11 +394,84 @@ async def proxy_to(host_state: dict, path: str, request: Request, prefix: str = 
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
     headers["accept-encoding"] = "identity"
     body = await request.body() if request.method not in ("GET", "HEAD") else b""
+
+    # 统一登录：DS-Bot 原生 cloud-auth-* 与 state.cloudAuth 在代理层映射到章鱼中控台身份
+    endpoint = ""
+    if (path == "api/bot" or path.endswith("/api/bot")) and body:
+        try:
+            payload = json.loads(body)
+            if isinstance(payload, dict) and isinstance(payload.get("endpoint"), str):
+                endpoint = payload["endpoint"]
+        except Exception:
+            pass
+    _CLOUD_ENDPOINTS = {"cloud-auth-status", "cloud-auth-start", "cloud-auth-cancel",
+                        "cloud-auth-complete", "cloud-auth-signout"}
+    if endpoint in _CLOUD_ENDPOINTS:
+        view = unified_cloud_auth(request)
+        resp = Response(json.dumps({"ok": True, "value": view}), media_type="application/json")
+        if endpoint == "cloud-auth-signout":
+            resp.headers.append("set-cookie", f"{ZK_AUTH_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax")
+        return resp
+
+    # 章鱼小店：仅 Chief 主会话的中文指令走后台自动派单；其他项目/原生群聊 100% 透传
+    zk_dispatch = None
+    if prefix == "/dsbot" and endpoint == "send":
+        try:
+            from . import dispatch as _dispatch
+            inner = payload.get("payload") if isinstance(payload, dict) else {}
+            sid = str((inner or {}).get("sessionId") or "")
+            if not _CHIEF_MAIN_SESSION or (sid and sid != _CHIEF_MAIN_SESSION):
+                pass  # 非店长总管会话：走 DSH BOT 原生功能，互不干扰
+            else:
+                parsed = _dispatch.parse_dispatch((inner or {}).get("text") or "") if isinstance(inner, dict) else None
+                if parsed:
+                    zk_dispatch = await _dispatch.dispatch(parsed[0], parsed[1])
+        except Exception as e:
+            zk_dispatch = {"ok": False, "error": str(e), "role": "", "role_cn": "", "instruction": "", "reply": ""}
+
     client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0), follow_redirects=False)
     try:
         req_up = client.build_request(request.method, target, headers=headers, content=body)
         upstream = await client.send(req_up, stream=True)
         resp_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in HOP_HEADERS}
+
+        # state 响应补丁：把原生 cloudAuth 视图替换为章鱼中控台统一账号视图
+        if endpoint == "state" and upstream.status_code == 200:
+            raw = await upstream.aread()
+            await upstream.aclose()
+            await client.aclose()
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict) and isinstance(data.get("value"), dict):
+                    data["value"]["cloudAuth"] = unified_cloud_auth(request)
+                    _remember_main_session(data["value"])
+                return Response(json.dumps(data), status_code=200, media_type="application/json")
+            except Exception:
+                return Response(raw, status_code=200, media_type="application/json")
+
+        if zk_dispatch is not None and upstream.status_code == 200:
+            raw = await upstream.aread()
+            await upstream.aclose()
+            await client.aclose()
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    data["zkDispatch"] = zk_dispatch
+                    return Response(json.dumps(data, ensure_ascii=False), status_code=200,
+                                    headers=resp_headers, media_type="application/json")
+            except Exception:
+                pass
+            return Response(raw, status_code=200, headers=resp_headers, media_type="application/json")
+
+        # 原生 index.html 追加统一登录入口脚本（只增不减，不改上游构建产物）
+        ctype = upstream.headers.get("content-type", "")
+        if ctype.startswith("text/html") and (path in ("", "index.html") or path.endswith("/index.html")):
+            raw = await upstream.aread()
+            await upstream.aclose()
+            await client.aclose()
+            html = _inject_unified_script(raw.decode("utf-8", "replace"))
+            resp_headers["Cache-Control"] = "no-cache"
+            return Response(html, status_code=upstream.status_code, headers=resp_headers, media_type=ctype)
         loc = resp_headers.get("location") or resp_headers.get("Location")
         if loc:
             if loc.startswith("./"):

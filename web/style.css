@@ -336,7 +336,7 @@ main.shell{display:flex;max-width:none;margin:0;padding:0;height:calc(100vh - 51
 .splitter:hover,.splitter.drag{background:var(--blue)}
 
 /* 右栏：DSH-Go 原生对话 + 完整输入栏 */
-.right-pane{flex:none;width:460px;min-width:300px;max-width:78%;background:linear-gradient(180deg,#151f35,#10182b);
+.right-pane{flex:none;width:min(820px,62vw);min-width:300px;max-width:78%;background:linear-gradient(180deg,#151f35,#10182b);
   border-left:1px solid var(--blue-line);display:flex;flex-direction:column;transition:width .08s ease}
 .dsh-bar{display:flex;align-items:center;gap:8px;padding:9px 13px;border-bottom:1px solid var(--blue-line);background:rgba(77,107,254,.08)}
 .dsh-mark{font-size:16px;color:#8ea4ff}
@@ -991,11 +991,14 @@ header .pane-toggle.left.on{background:var(--blue);border-color:var(--blue);colo
   color:#c5d1ff;font-size:14px;font-weight:800;cursor:pointer;display:grid;place-items:center}
 .lp-expand:hover{background:var(--blue);color:#fff}
 .lp-rail-label{writing-mode:vertical-rl;font-size:11px;color:var(--mut);letter-spacing:2px}
+/* 左栏收起 = 右栏全屏展开：右栏铺满 shell，DS-Bot 自动切宽屏完整布局，不再出现窄屏抽屉灰遮罩 */
 main.shell.left-collapsed .left-pane{display:none}
-main.shell.left-collapsed .left-rail{display:flex}
-main.shell.left-collapsed.expanded .left-rail{display:none}
+main.shell.left-collapsed .left-rail{display:none}
+main.shell.left-collapsed .splitter{display:none}
+main.shell.left-collapsed .right-pane{flex:1 1 auto !important;width:100% !important;max-width:none !important;min-width:0 !important}
 @media(max-width:900px){
-  header .pane-toggle.left{display:none}
-  .lp-collapse{display:none}
-  main.shell.left-collapsed .left-rail{display:none}
+  /* 窄屏/APK WebView 同样保留左栏收起按钮，收起即全屏右栏 */
+  main.shell.left-collapsed .right-pane{height:calc(100vh - 59px)}
 }
+
+/* V0.1.9：右栏保持 DS-Bot 原生结构；仅左栏收起全屏与后台只读状态，不增项目/角色切换 UI */

@@ -151,9 +151,10 @@ async function authSubmit() {
     authToken = d.token; me = d.user;
     sessionStorage.setItem('zk_token', authToken);
     sessionStorage.removeItem('zk_password');
+    zkSyncAuthCookie();
     document.getElementById('authGate').hidden = true;
     xToast(`欢迎${authMode === 'reg' ? '，账号已激活创建' : ''}，${d.user.username}（${d.user.role === 'admin' ? '管理员' : '成员'}）`);
-    password = ''; connect();
+    password = ''; connect(); zkReloadBotFrame();
   } catch (e) { err.textContent = '网络错误：' + e; }
 }
 async function authForgotSubmit() {
@@ -178,18 +179,27 @@ function authUsePwd() {
   if (v === null) return;
   authToken = ''; sessionStorage.removeItem('zk_token');
   password = v; sessionStorage.setItem('zk_password', v);
+  zkSyncAuthCookie();
   document.getElementById('authGate').hidden = true;
   connect();
+}
+function authLogout() {
+  authToken = ''; password = ''; me = null;
+  sessionStorage.removeItem('zk_token'); sessionStorage.removeItem('zk_password');
+  zkSyncAuthCookie();
+  authOpen('login');
+  zkReloadBotFrame();
 }
 async function authBoot() {
   if (authToken) {
     try {
       const d = await (await fetch(`/api/auth/whoami?token=${encodeURIComponent(authToken)}`)).json();
-      if (d.reason === 'ok') { me = d.user; connect(); return; }
+      if (d.reason === 'ok') { me = d.user; zkSyncAuthCookie(); connect(); return; }
     } catch (e) { /* fallthrough */ }
     authToken = ''; sessionStorage.removeItem('zk_token');
   }
-  if (password) { connect(); return; }   // 旧管理口令通道：会话里已有口令则直接进
+  if (password) { zkSyncAuthCookie(); connect(); return; }   // 旧管理口令通道：会话里已有口令则直接进
+  zkSyncAuthCookie();
   authOpen();
 }
 
@@ -217,6 +227,22 @@ function toggleRightPane(forceExpand) {
   if (btn) btn.textContent = expand ? '⤡' : '⤢';
   if (expand) loadChat(); else render();
 }
+
+/** 章鱼中控台统一登录态 Cookie：DS-Bot iframe 同源读取，使登录注册合成一个大系统 */
+function zkSyncAuthCookie() {
+  const v = authToken ? authToken : (password ? 'legacy:' + password : '');
+  if (v) document.cookie = `zk_auth_token=${encodeURIComponent(v)}; path=/; SameSite=Lax`;
+  else document.cookie = 'zk_auth_token=; path=/; Max-Age=0; SameSite=Lax';
+}
+function zkReloadBotFrame() {
+  const f = document.getElementById('dsbotFrame');
+  if (f) f.src = f.getAttribute('data-host-src') || f.src.split('?')[0];
+}
+window.addEventListener('message', e => {
+  if (!e || !e.data || typeof e.data !== 'object') return;
+  if (e.data.type === 'zk-unified-login') { authOpen('login'); return; }
+  if (e.data.type === 'zk-unified-logout') { authLogout(); }
+});
 
 /** 顶栏图标：展开左栏 / 收起左栏（与右栏 ⤢ 对称，状态持久化） */
 function toggleLeftPane(forceExpand) {
@@ -3358,9 +3384,15 @@ async function configurePluginAll(key) {
   await openConfigurePlugin(key, true);
 }
 
-/* ---------- 方案 A：DSH Host 角色池与中控台 MCP 编排（只增不减） ---------- */
+/* ---------- 章鱼小店：后台自动维护状态（只读，用户零配置） ---------- */
 let zkHostData = null;
 let zkHostRole = 'chief';
+const ZK_SHOP_ROLES = {
+  chief: '🐙 店长总管 · 统筹与汇报',
+  ops: '📦 库管 · 设备与后台配置',
+  team: '👥 班长 · 团队与协同',
+  sandbox: '🧪 试菜间 · 验证与试运行'
+};
 
 async function loadHostBadge() {
   const badge = document.getElementById('zkHostBadge');
@@ -3370,8 +3402,8 @@ async function loadHostBadge() {
     if (!r.ok) return;
     const d = await r.json();
     zkHostData = d;
-    badge.textContent = `🐙 Host ${d.ready_count || 0}/${d.count || 0}`;
-  } catch (e) { /* 徽标静默降级，不影响主界面 */ }
+    badge.textContent = `🐙 章鱼小店 ${d.ready_count || 0}/${d.count || 0}`;
+  } catch (e) { /* 状态徽标静默降级，不影响原生对话 */ }
 }
 
 async function loadHostPanel() {
@@ -3383,18 +3415,13 @@ async function loadHostPanel() {
     const d = await r.json();
     zkHostData = d;
     loadHostBadge();
-    const rows = d.hosts || [];
-    box.innerHTML = rows.map(h => `
+    box.innerHTML = (d.hosts || []).map(h => `
       <div class="zk-host-row">
         <div class="zk-host-meta">
-          <b><span class="zk-dot ${h.ready ? 'on' : ''}"></span>${escapeHtml(h.role)}</b>
-          <span class="zk-host-desc">${escapeHtml(h.desc || '')}</span>
-          <span class="zk-host-path">${escapeHtml(h.entry)}</span>
+          <b><span class="zk-dot ${h.ready ? 'on' : ''}"></span>${escapeHtml(ZK_SHOP_ROLES[h.role] || h.role)}</b>
         </div>
         <div class="zk-host-ops">
-          <span class="zk-host-state ${h.ready ? 'on' : ''}">${h.ready ? '运行中' : '未就绪'}</span>
-          ${h.role !== 'chief' ? `<button class="mini" onclick="zkToggleHost('${escapeHtml(h.role)}',${h.ready ? 'false' : 'true'})">${h.ready ? '停止' : '启动'}</button>` : ''}
-          <button class="mini" onclick="zkSwitchHost('${escapeHtml(h.role)}')">切换右栏</button>
+          <span class="zk-host-state ${h.ready ? 'on' : ''}">${h.ready ? '在岗 · 自动维护' : '待启动'}</span>
         </div>
       </div>`).join('');
     let toolCount = '—';
@@ -3406,56 +3433,19 @@ async function loadHostPanel() {
       if (mr.ok) { const md = await mr.json(); toolCount = (md.result?.tools || []).length; }
     } catch (e) {}
     const mi = document.getElementById('zkMcpInfo');
-    if (mi) mi.textContent = `/api/console-mcp · ${toolCount} 个中控台工具已就绪`;
-    const bi = document.getElementById('zkBridgeInfo');
-    if (bi) bi.innerHTML = `<div>原生 Host 进程各自独立 DSH_HOME / 端口 / token；右栏 DS-Bot 内「中控台」侧栏页由原生 UI 插件提供。</div>`;
+    if (mi) mi.textContent = `/api/console-mcp · ${toolCount} 个后台接口已就绪（无需配置）`;
   } catch (e) {
-    box.innerHTML = 'Host 状态读取失败：' + escapeHtml(String(e));
+    box.innerHTML = '状态读取失败：' + escapeHtml(String(e));
   }
-}
-
-async function zkToggleHost(role, start) {
-  try {
-    const r = await fetch(`/api/dsbot/hosts/${encodeURIComponent(role)}/${start ? 'start' : 'stop'}${P()}`, { method: 'POST' });
-    const d = await r.json();
-    if (!r.ok || d.ok === false) { xToast('操作失败：' + (d.detail || d.error || r.status)); return; }
-    xToast(`✓ ${role} 已${start ? '启动' : '停止'}`);
-    await loadHostPanel();
-  } catch (e) { xToast('操作异常：' + e); }
-}
-
-async function zkApproveBridge() {
-  // 显式用户批准：调用各原生 Host 的 /api/ui-plugins/consent，不直接编辑 consent.json
-  const hosts = (zkHostData && zkHostData.hosts) || [];
-  const targets = [{ role: 'chief', prefix: '/dsbot' }].concat(
-    hosts.filter(h => h.ready && h.role !== 'chief').map(h => ({ role: h.role, prefix: `/dsbot/hosts/${encodeURIComponent(h.role)}` }))
-  );
-  let ok = 0, fail = 0, readonly = 0;
-  for (const t of targets) {
-    try {
-      const r = await fetch(`${t.prefix}/api/ui-plugins/consent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'local:console-bridge' })
-      });
-      if (r.ok) ok++; else { fail++; if (r.status === 403) readonly++; }
-    } catch (e) { fail++; }
-  }
-  const st = document.getElementById('zkPluginState');
-  const hint = readonly
-    ? `console-bridge · 原生只读窗口禁止直接批准，请点「新窗口打开 DS-Bot 批准」并在设置→插件中允许`
-    : `console-bridge · 已批准 ${ok} 个 Host${fail ? `，失败 ${fail}` : ''}`;
-  if (st) st.textContent = hint;
-  xToast(readonly ? hint : `✓ 侧栏插件已批准 ${ok} 个 Host${fail ? `，失败 ${fail}` : ''}`);
 }
 
 function zkSwitchHost(role) {
+  // 仅保留给原生插件内部跳转；主界面固定 Chief 单入口，不展示英文角色切换按钮
   const frame = document.getElementById('dsbotFrame');
   if (!frame) return;
   zkHostRole = role || 'chief';
   frame.src = zkHostRole === 'chief' ? '/dsbot/' : `/dsbot/hosts/${encodeURIComponent(zkHostRole)}/`;
-  const cur = document.getElementById('zkCurrentHost');
-  if (cur) cur.textContent = `${zkHostRole}（${zkHostRole === 'chief' ? '原 /dsbot/ 入口' : '/dsbot/hosts/' + zkHostRole + '/'}）`;
-  xToast('右栏已切换到 Host：' + zkHostRole);
+  frame.setAttribute('data-host-src', frame.src);
 }
 
 window.addEventListener('message', (ev) => {
@@ -3466,4 +3456,7 @@ window.addEventListener('message', (ev) => {
   } else if (ev.data.type === 'zk-switch-host') {
     zkSwitchHost(ev.data.role || 'chief');
   }
+  // zk-dispatch-result 由后台静默记录，界面不露出英文角色或派单状态
 });
+
+loadHostBadge();
