@@ -83,8 +83,10 @@ git archive --format=zip -o "/tmp/zk-source-$VER.zip" HEAD
 
 echo "== [4/7] 构建 Win 安装包（内嵌后端+自动装环境） =="
 BUILD=/tmp/zk-win-build
+rm -rf "$BUILD"
 mkdir -p "$BUILD"
-git archive HEAD | tar -x -C "$BUILD"
+# 排除历史误跟踪的 mobile/node_modules（含 .bin 目录/链接混排，解压会报 Directory renamed）
+git archive HEAD | tar -x -C "$BUILD" --exclude='mobile/node_modules'
 (cd "$BUILD/desktop" \
   && { [ -d node_modules ] || npm install --no-audit --no-fund --registry=https://registry.npmjs.org >/dev/null 2>&1; } \
   && { [ -d node_modules/electron/dist ] || (cd node_modules/electron && node install.js >/dev/null 2>&1); } \
