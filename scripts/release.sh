@@ -47,7 +47,7 @@ ver = sys.argv[1]
 f = Path('third_party/dsh-Go/app/lib/ui/console/console_screen.dart')
 if f.exists():
     s = f.read_text(encoding='utf-8')
-    s2 = re.sub(r"(const Text\('智能体中控台) V\d+\.\d+\.\d+('\))", rf"\g<1> {ver}\g<2>", s)
+    s2 = re.sub(r"(const Text\('(?:智能体|章鱼)中控台)(?: V\d+\.\d+\.\d+)?('\))", rf"\g<1> {ver}\g<2>", s)
     if s2 == s:
         s2 = s.replace("title: const Text('智能体中控台'),", f"title: const Text('智能体中控台 {ver}'),")
     f.write_text(s2, encoding='utf-8')
@@ -105,6 +105,18 @@ APK=""
 if [ -d third_party/dsh-Go/app ]; then
   FLUTTER_BIN=/opt/flutter-3.47/flutter/bin/flutter
   [ -x "$FLUTTER_BIN" ] || FLUTTER_BIN=flutter
+  # 华为/国产 ROM 的安装校验会读取 v1(JAR) 签名；仅 v2 签名会误报「更新包与已安装应用的签名不一致」。
+  # 上游 build.gradle.kts 在检测到 key.properties 时自动启用 v1+v2+v3 三方案签名，
+  # 这里复用历史相同的 debug.keystore，证书不变 → 老用户仍可无缝覆盖升级。
+  if [ -s "$HOME/.android/debug.keystore" ]; then
+    cat > third_party/dsh-Go/app/android/key.properties <<EOF
+storeFile=$HOME/.android/debug.keystore
+storePassword=android
+keyAlias=androiddebugkey
+keyPassword=android
+EOF
+    echo "已启用 APK v1+v2+v3 三方案签名（复用历史同一证书）"
+  fi
   (cd third_party/dsh-Go/app && "$FLUTTER_BIN" build apk --release --target-platform android-arm64 >/tmp/zk-flutter-build.log 2>&1) || {
     tail -30 /tmp/zk-flutter-build.log; echo "Flutter APK 构建失败" >&2; exit 1; }
   APK="third_party/dsh-Go/app/build/app/outputs/flutter-apk/app-arm64-release.apk"

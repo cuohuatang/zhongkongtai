@@ -198,7 +198,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> with SingleTickerProvider
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('章鱼中控台 V0.1.5'),
+        title: const Text('章鱼中控台 V0.1.11'),
         actions: [
           IconButton(onPressed: _editServer, tooltip: '服务器设置', icon: const Icon(Icons.settings_ethernet)),
         ],

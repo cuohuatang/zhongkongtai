@@ -1535,6 +1535,56 @@ function zkFleetAdvanced(on, anchorPg) {
 function zkFleetSelect(id) { zkFleetSel = id; zkRenderFleetB(); }
 function zkFleetDiag() { document.getElementById('fbDiag')?.classList.toggle('on'); }
 
+function zkFleetAddDevice() {
+  document.getElementById('zkAdMask')?.remove();
+  const div = document.createElement('div');
+  div.id = 'zkAdMask';
+  div.className = 'zk-ad-mask';
+  div.innerHTML = `<div class="zk-ad-dialog">
+    <div class="zk-ad-head"><b>＋ 增加设备</b><button onclick="zkFleetCloseAdd()">✕</button></div>
+    <div class="zk-ad-body">
+      <div class="zk-ad-line"><label>设备名称 *</label><input id="zkAdName" placeholder="例如：3号机-新电脑"></div>
+      <div class="zk-ad-line"><label>操作系统</label><select id="zkAdOs"><option value="win11">Windows 11</option><option value="win10">Windows 10</option><option value="ubuntu">Ubuntu / Linux</option><option value="macos">macOS</option></select></div>
+      <div class="zk-ad-line"><label>角色</label><select id="zkAdRole"><option value="worker">工作机</option><option value="controller">中控常开</option><option value="model">模型机</option></select></div>
+      <div class="zk-ad-line"><label>内网 IP</label><input id="zkAdIp" placeholder="可选，例如 192.168.1.33"></div>
+      <div class="zk-ad-line"><label>MAC 地址</label><input id="zkAdMac" placeholder="可选，用于开机卡唤醒"></div>
+      <div class="zk-ad-line"><label>Agent 端口</label><input id="zkAdPort" type="number" value="9100"></div>
+      <div class="zk-ad-line"><label>常开</label><label class="chk"><input type="checkbox" id="zkAdAlways"> 24 小时常开</label></div>
+      <div class="zk-ad-msg" id="zkAdMsg"></div>
+    </div>
+    <div class="zk-ad-foot"><button onclick="zkFleetCloseAdd()">取消</button><button class="primary" onclick="zkFleetSaveDevice()">保存设备</button></div>
+  </div>`;
+  document.body.appendChild(div);
+  div.addEventListener('click', e => { if (e.target === div) zkFleetCloseAdd(); });
+  document.getElementById('zkAdName')?.focus();
+}
+function zkFleetCloseAdd() { document.getElementById('zkAdMask')?.remove(); }
+async function zkFleetSaveDevice() {
+  const body = {
+    name: document.getElementById('zkAdName')?.value.trim() || '',
+    os: document.getElementById('zkAdOs')?.value || 'win11',
+    role: document.getElementById('zkAdRole')?.value || 'worker',
+    ip: document.getElementById('zkAdIp')?.value.trim() || '',
+    mac: document.getElementById('zkAdMac')?.value.trim() || '',
+    agent_port: Number(document.getElementById('zkAdPort')?.value || 9100),
+    always_on: !!document.getElementById('zkAdAlways')?.checked,
+  };
+  const msg = document.getElementById('zkAdMsg');
+  if (!body.name) { if (msg) msg.textContent = '请填写设备名称'; return; }
+  if (msg) msg.textContent = '保存中…';
+  try {
+    const r = await fetch('/api/devices/add' + P(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) { if (msg) msg.textContent = d.detail || '保存失败'; return; }
+    const st = await (await fetch('/api/state' + P())).json();
+    state.devices = st.devices || state.devices;
+    zkFleetSel = d.device.id;
+    zkFleetCloseAdd();
+    zkRenderFleetB();
+    try { markSetDirty(); } catch (_) {}
+  } catch (e) { if (msg) msg.textContent = '保存失败：' + e; }
+}
+
 function zkRenderFleetB() {
   const devs = (typeof state !== 'undefined' && state && state.devices) ? state.devices : [];
   const list = document.getElementById('fbDevList'), det = document.getElementById('fbDetail');
@@ -1553,7 +1603,8 @@ function zkRenderFleetB() {
   const isLive = d => !!(live[d.id] || d.live || d.frame);
   list.innerHTML = devs.map(d => `<div class="fb-di ${d.id === zkFleetSel ? 'on' : ''}" onclick="zkFleetSelect('${escapeAttr(d.id)}')">
     <span class="fb-dot ${isOn(d) ? '' : 'off'}"></span><span class="nm">${escapeHtml(d.name)}</span>
-    <div class="sm">${escapeHtml(d.id)} · ${escapeHtml(d.os || '')}</div></div>`).join('');
+    <div class="sm">${escapeHtml(d.id)} · ${escapeHtml(d.os || '')}</div></div>`).join('') +
+    '<button class="mini zk-ad-add" onclick="zkFleetAddDevice()">＋ 增加设备</button>';
   const d = devs.find(x => x.id === zkFleetSel) || devs[0];
   const tk = tokens[d.id] || { configured: false };
   det.innerHTML = `

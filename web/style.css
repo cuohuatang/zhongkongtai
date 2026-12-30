@@ -1092,3 +1092,22 @@ html[data-theme="light"] .chip.on { color:#fff !important }
 html[data-theme="light"] .fb-di{background:#fff}
 html[data-theme="light"] .fb-diag{background:#fff;color:#1e2c52}
 .zk-fleet-clean .c-side{display:none}
+
+/* ========== V0.1.10 方案 B：增加设备弹窗（白底深字） ========== */
+.zk-ad-add{width:100%;margin-top:8px;text-align:center}
+.zk-ad-mask{position:fixed;inset:0;z-index:60;background:rgba(8,14,30,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.zk-ad-dialog{width:min(430px,94vw);border:1px solid var(--line);border-radius:12px;background:#fff;color:#1e2c52;
+  box-shadow:0 18px 60px rgba(10,18,40,.28);overflow:hidden}
+.zk-ad-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line);background:#f8faff;font-size:14px}
+.zk-ad-head button{border:0;background:transparent;color:#475782;font-size:14px;cursor:pointer}
+.zk-ad-body{padding:16px 18px;max-height:62vh;overflow-y:auto}
+.zk-ad-line{display:flex;align-items:center;gap:10px;margin-bottom:11px;font-size:12px}
+.zk-ad-line label{width:84px;flex:none;color:#475782}
+.zk-ad-line input[type=text],.zk-ad-line input:not([type]),.zk-ad-line input[type=number],
+.zk-ad-line select{flex:1;min-width:0;background:#fff;border:1px solid #d6e0f5;border-radius:7px;
+  padding:7px 9px;font:12px inherit;color:#1e2c52}
+.zk-ad-line input:focus,.zk-ad-line select:focus{outline:none;border-color:var(--blue)}
+.zk-ad-msg{min-height:18px;font-size:11.5px;color:#c0392b}
+.zk-ad-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:#f8faff}
+.zk-ad-foot button{border:1px solid #d6e0f5;background:#fff;color:#3356d8;border-radius:7px;padding:7px 16px;font:600 12px inherit;cursor:pointer}
+.zk-ad-foot button.primary{background:#3b62e8;border-color:#3b62e8;color:#fff}

@@ -16,6 +16,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 import qrcode
+import yaml
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -23,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
 from . import bot_hub, cli_agents, cloud_links, computer_use, config_store, console_ext, console_mcp, dispatch, dsh, dsbot_bridge, dsbot_fleet, fleet_state, model_hub, plugins, power, remote_native, shop_steward, updater, user_auth, workspaces
-from .config import load_devices_config, load_env
+from .config import DEVICES_PATH, load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
 
@@ -130,7 +131,7 @@ async def bot_watchdog_loop() -> None:
             pass
 
 
-app = FastAPI(title="章鱼中控台", version="0.1.10", lifespan=lifespan)
+app = FastAPI(title="章鱼中控台", version="0.1.11", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
@@ -476,6 +477,72 @@ def save_config(payload: dict, password: str | None = None):
     hub.reload_devices(new_devices, new_api)
     PASSWORD = os.environ.get("CONSOLE_PASSWORD", "zhongkongtai")
     return result
+
+
+@app.post("/api/devices/add")
+def add_device(payload: dict, password: str | None = None):
+    """后台设置「＋ 增加设备」：追加写入 devices.yaml 并热重载，页面与桌面墙立即生效。"""
+    check_auth(password)
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 40:
+        raise HTTPException(400, "设备名称必填且不超过 40 字")
+    path = DEVICES_PATH
+    example = path.parent / "devices.example.yaml"
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if not isinstance(doc, dict):
+            doc = {}
+        devs = doc.get("devices")
+        if not isinstance(devs, list):
+            devs = []
+    except Exception:
+        doc, devs = {}, []
+    # 首次新增时，若 devices.yaml 不存在或为空，先从示例清单继承已有设备与开机卡配置，
+    # 避免「1号机-中控 / 2号机-干活」被新设备覆盖丢失。
+    if not devs and example.exists():
+        try:
+            seed = yaml.safe_load(example.read_text(encoding="utf-8")) or {}
+            if isinstance(seed, dict):
+                if isinstance(seed.get("devices"), list):
+                    devs = list(seed["devices"])
+                if "power_api" not in doc and isinstance(seed.get("power_api"), dict):
+                    doc["power_api"] = seed["power_api"]
+        except Exception:
+            pass
+    doc["devices"] = devs
+    existing = {str(d.get("id") or "") for d in devs if isinstance(d, dict)}
+    existing_names = {str(d.get("name") or "") for d in devs if isinstance(d, dict)}
+    if name in existing_names:
+        raise HTTPException(400, "设备名称已存在")
+    n = 1
+    while f"pc{n}" in existing:
+        n += 1
+    try:
+        agent_port = int(payload.get("agent_port") or 9100)
+    except (TypeError, ValueError):
+        agent_port = 9100
+    entry: dict = {
+        "id": f"pc{n}",
+        "name": name,
+        "os": str(payload.get("os") or "win11").strip() or "win11",
+        "role": str(payload.get("role") or "worker").strip() or "worker",
+        "always_on": bool(payload.get("always_on")),
+        "token_env": f"POWER_TOKEN_{n}",
+    }
+    ip = str(payload.get("ip") or "").strip()
+    mac = str(payload.get("mac") or "").strip()
+    if ip:
+        entry["ip"] = ip
+    if mac:
+        entry["mac"] = mac
+    if agent_port:
+        entry["agent_port"] = agent_port
+    devs.append(entry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    new_devices, new_api = load_devices_config()
+    hub.reload_devices(new_devices, new_api)
+    return {"ok": True, "device": entry}
 
 
 @app.get("/api/qr")
