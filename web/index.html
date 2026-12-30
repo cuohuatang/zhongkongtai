@@ -8,7 +8,7 @@
 <link rel="icon" href="/static/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/logo.png">
 <meta name="theme-color" content="#4d6bfe">
-<link rel="stylesheet" href="/static/style.css?v=0.1.9">
+<link rel="stylesheet" href="/static/style.css?v=0.1.9-r4">
 </head>
 <body>
 <header>
@@ -47,6 +47,27 @@
       <nav class="c-tree" id="setNav"></nav>
       <div class="c-split">
         <div class="c-main">
+          <!-- V0.1.9 方案 B：设备与远控简洁视图（原 devices/cross/rustdesk/remote 四段表单完整保留在「高级设置」） -->
+          <div class="fb-advmode" id="fbAdvBar"><span>原生高级配置：设备清单 · 实时桌面 · CrossDesk · RustDesk</span><button class="mini" onclick="zkFleetTab('device')">‹ 返回简洁视图</button></div>
+          <section class="cfg-sec" data-pg="fleet_b" id="fleetB">
+            <div class="fb-head">
+              <div><h3>🖥 设备与远控</h3><p class="cfg-tip">左边选哪台机，右边就只管这台机；远控服务单独一页。</p></div>
+              <button class="mini" onclick="zkFleetAdvanced(true)">展开高级配置 ›</button>
+            </div>
+            <div class="fb-tabs">
+              <button class="fb-tab on" data-fbtab="device" onclick="zkFleetTab('device')">按设备管理</button>
+              <button class="fb-tab" data-fbtab="service" onclick="zkFleetTab('service')">远控服务</button>
+            </div>
+            <div class="fb-view on" id="fbDeviceView">
+              <div class="fb-split">
+                <div class="fb-devlist" id="fbDevList"></div>
+                <div class="fb-detail" id="fbDetail"></div>
+              </div>
+            </div>
+            <div class="fb-view" id="fbServiceView"><div id="fbService"></div></div>
+            <div class="fb-status" id="fbStatus"></div>
+            <div class="fb-diag" id="fbDiag"></div>
+          </section>
           <!-- 0 概览驾驶舱（V0.1.6 · DSH Bot 概览卡风格） -->
           <section class="cfg-sec show" data-pg="overview">
             <h3>▦ 概览 · 中控台驾驶舱</h3>
@@ -321,25 +342,25 @@
             <div id="cuTraces" class="cfg-list"></div>
           </section>
 
-          <!-- 18 BOT 团队（V0.1.3：调度员 dsh-bots + 群聊 DSH-Bot） -->
+          <!-- 18 BOT 团队（V0.1.3：调度员 dsh-bots + 群聊 CHT-BOT） -->
           <section class="cfg-sec" data-pg="bots">
             <h3>🤝 BOT 团队（调度员 + 群聊 · 原生嫁接）</h3>
             <p class="cfg-tip">
-              嫁接 <b>dsh-bots（MIT @ e3d66618）</b> 与 <b>DSH-Bot（MIT @ b505fe46）</b>：你只与主BOT（调度员/总管）对话，
+              嫁接 <b>dsh-bots（MIT @ e3d66618）</b> 与 <b>CHT-BOT（MIT @ b505fe46）</b>：你只与主BOT（调度员/总管）对话，
               它拆解需求、分派对口 BOT、跟进、汇报；看门狗每 5 分钟巡检（自动重试/催办/卡住标记）。
               <b>每个 BOT 可绑定一台设备</b>：任务由该设备的 Agent 或电脑操作引擎真实执行。数据全部本地，导出不含密钥，唯一费用仍是模型 API Key。
             </p>
             <div id="botFacts" class="facts-box">BOT 团队状态检测中…</div>
             <div class="cfg-line"><label>协作形态</label><select id="botCfgMode">
               <option value="dispatcher">调度员 · 单线派活（dsh-bots）</option>
-              <option value="group">群聊 · Leader 协作（DSH-Bot）</option>
+              <option value="group">群聊 · Leader 协作（CHT-BOT）</option>
             </select></div>
             <div class="cfg-line"><label>设备执行批准</label><select id="botCfgApproval">
               <option value="auto">直接执行（推荐 · 最省事）</option>
               <option value="confirm">每次需人工批准</option>
             </select></div>
             <div class="cfg-line"><label>看门狗巡检</label><input type="checkbox" id="botCfgWatchdog" checked><span class="cfg-hint">每 5 分钟：临时错误自动重试、没动静催一次、卡住标出</span></div>
-            <div class="cfg-line"><label>群成员上限</label><input type="number" id="botCfgGroupMax" value="16" min="2" max="16" disabled><span class="cfg-hint">DSH-Bot 原生规则：最多 16 人</span></div>
+            <div class="cfg-line"><label>群成员上限</label><input type="number" id="botCfgGroupMax" value="16" min="2" max="16" disabled><span class="cfg-hint">CHT-BOT 原生规则：最多 16 人</span></div>
             <div class="cfg-line"><label>团队搬家</label>
               <button class="mini" onclick="botExport()">导出团队（不含密钥）</button>
               <button class="mini" onclick="botImport()">导入团队</button>
@@ -359,7 +380,7 @@
           <!-- 21 章鱼小店 · 后台自动维护状态（只读，用户零配置） -->
           <section class="cfg-sec" data-pg="dsbot_hosts">
             <h3>🐙 章鱼小店 · 后台自动维护</h3>
-            <p class="cfg-tip">店长总管、库管、班长、试菜间由后台自动协同，新增设备自动写入后台配置；此处仅显示运行状态，无需配置。其他项目直接使用 DSH BOT 原生功能并相互隔离。</p>
+            <p class="cfg-tip">店长总管、库管、班长、试菜间由后台自动协同，新增设备自动写入后台配置；此处仅显示运行状态，无需配置。其他项目直接使用 CHT-BOT 原生功能并相互隔离。</p>
             <div class="cfg-line"><label>伙计在岗</label>
               <div id="zkHostRows" class="zk-host-rows">检测中…</div>
             </div>
@@ -466,9 +487,9 @@
   <div class="splitter" id="xSplit" title="拖动调整右侧栏宽度"></div>
 
   <aside class="right-pane" id="rightPane">
-    <!-- V0.1.7 起：右侧栏统一为 DS-Bot 0.4.15 原生入口（源码优先，不重写，原生 UI 一丝不动）。
+    <!-- V0.1.7 起：右侧栏统一为 CHT-BOT 0.4.15 原生入口（源码优先，不重写，原生 UI 一丝不动）。
          内嵌原生 Host 提供的完整界面与 API：DSH Agent 对话、+新建 Bot、新建群聊全部在原生侧栏承载。 -->
-    <iframe id="dsbotFrame" class="dsbot-frame" src="/dsbot/" title="DS Bot 原生工作台"
+    <iframe id="dsbotFrame" class="dsbot-frame" src="/dsbot/" title="CHT-BOT 原生工作台"
       allow="clipboard-read; clipboard-write; fullscreen; microphone; autoplay"></iframe>
     <div class="chat-wrap" id="view-bot" hidden>
       <div class="chat-head"><span id="botViewTitle">🤖 BOT 团队 · 只跟主BOT（调度员）聊</span>
@@ -492,7 +513,7 @@
               <option value="group">群聊 · Leader 协作</option>
             </select>
             <select id="botGroupSel" hidden onchange="botLoadGroup()"></select>
-            <select id="botSendTo" hidden title="本条发给（DSH-Bot 原生规则：空 = 自动选人）"></select>
+            <select id="botSendTo" hidden title="本条发给（CHT-BOT 原生规则：空 = 自动选人）"></select>
             <button class="chip" onclick="botNewGroup()" hidden id="botGroupNew">✚ 建群</button>
             <span class="bot-summary" id="botSummaryTag">—</span>
           </div>
@@ -516,7 +537,7 @@
               <button class="icobtn hl" id="botModelChip" title="✦ 成员模型设置" onclick="botModelPop()">✦</button>
               <button class="icobtn send" id="botSendBtn" title="发送" onclick="botSend()">➤</button>
             </div>
-            <div class="chint">每个 BOT 可绑定一台设备：任务由该设备的 Agent 或电脑操作引擎真实执行（dsh-bots / DSH-Bot 原生嫁接）</div>
+            <div class="chint">每个 BOT 可绑定一台设备：任务由该设备的 Agent 或电脑操作引擎真实执行（dsh-bots / CHT-BOT 原生嫁接）</div>
           </div>
         </div>
       </div>
@@ -621,6 +642,8 @@
     <div class="hw-dialog-body" id="zkDialogBody"></div>
   </div>
 </div>
-<script src="/static/app.js?v=0.1.9"></script>
+<script src="/static/app.js?v=0.1.9-r4"></script>
+<script src="/static/zk-agentation.js?v=0.0.12" data-zk-agentation-official></script>
+<script src="/static/zk-xui-bridge.js?v=0.0.12" data-zk-xui></script>
 </body>
 </html>

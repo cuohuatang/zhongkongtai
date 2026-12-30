@@ -191,6 +191,52 @@ _DISPATCH_JS = """(function(){
 """
 
 
+# 全局品牌文案覆写：Chief -> CEO，DS Bot / DS-Bot / DSH BOT / DSH-Bot -> CHT-BOT
+# 仅替换大写的品牌展示串；小写 ds-bot 插件 ID / 文件名与 DSH-Go 底座名保持不变。
+_BRAND_RE = re.compile(r"DS[ -]Bot|DSH[ -]BOT|DSH-Bot|DS-BOT")
+
+
+def _brandify_text(text: str) -> str:
+    return _BRAND_RE.sub("CHT-BOT", text)
+
+
+# DOM 文案兜底覆写：覆盖后端 state 动态注入的 bot 名称（Chief）与延迟渲染的弹窗文案
+_BRAND_JS = r"""(function(){
+  if(window.__zkBrandPatched) return; window.__zkBrandPatched=true;
+  function rep(s){
+    return String(s||'').replace(/Chief/g,'CEO')
+      .replace(/DS[ -]Bot|DSH[ -]BOT|DSH-Bot|DS-BOT/g,'CHT-BOT');
+  }
+  var ATTRS=['title','aria-label','placeholder','alt'];
+  function patch(){
+    try{
+      var t=rep(document.title); if(t!==document.title) document.title=t;
+      var tw=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n;
+      while((n=tw.nextNode())){
+        var v=n.nodeValue||''; if(v.indexOf('Chief')<0 && !/DS[ -]Bot|DSH[ -]BOT|DSH-Bot|DS-BOT/.test(v)) continue;
+        var nv=rep(v); if(nv!==v) n.nodeValue=nv;
+      }
+      document.querySelectorAll('[title],[aria-label],[placeholder],[alt]').forEach(function(el){
+        ATTRS.forEach(function(a){
+          var v=el.getAttribute(a);
+          if(!v) return;
+          var nv=rep(v); if(nv!==v) el.setAttribute(a,nv);
+        });
+      });
+    }catch(e){}
+  }
+  var busy=false;
+  function schedule(){ if(busy) return; busy=true; setTimeout(function(){busy=false;patch()},50); }
+  if(document.body) schedule();
+  document.addEventListener('DOMContentLoaded',schedule,true);
+  document.addEventListener('click',schedule,true);
+  document.addEventListener('click',schedule,false);
+  if(window.MutationObserver) new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});
+  setInterval(patch,1000);
+})();
+"""
+
+
 @router.get("/dsbot/zk-unified-auth.js")
 def zk_unified_auth_js():
     """同源外部脚本：统一登录文案与退出联动（绕过原生 CSP，零改上游构建产物）。"""
@@ -200,16 +246,36 @@ def zk_unified_auth_js():
 
 @router.get("/dsbot/zk-dispatch.js")
 def zk_dispatch_js():
-    """同源外部脚本：Chief 派单回执卡片（零改上游构建产物）。"""
+    """同源外部脚本：CEO 派单回执卡片（零改上游构建产物）。"""
     return Response(_DISPATCH_JS, media_type="application/javascript; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/dsbot/zk-brand.js")
+def zk_brand_js():
+    """同源外部脚本：全局文本节点与属性品牌覆写（Chief->CEO，DS BOT->CHT-BOT）。"""
+    return Response(_BRAND_JS, media_type="application/javascript; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/dsbot/zk-local-agent.js")
+def zk_local_agent_js():
+    """批注 5/6 增量：原生 Local agent 弹窗增加设备选择与已装 Agent 勾选。"""
+    p = ROOT / "web" / "zk-local-agent.js"
+    return Response(p.read_text(encoding="utf-8") if p.exists() else "",
+                    media_type="application/javascript; charset=utf-8",
                     headers={"Cache-Control": "no-cache"})
 
 
 def _inject_unified_script(html: str) -> str:
     if "zk-unified-auth.js" in html or "</head>" not in html:
         return html
-    tags = ('<script src="/dsbot/zk-unified-auth.js" data-zk-unified-auth></script>'
-            '<script src="/dsbot/zk-dispatch.js" data-zk-dispatch></script></head>')
+    tags = ('<link rel="icon" href="/static/logo.png">'
+            '<link rel="stylesheet" href="/static/zk-brand-override.css?v=0.1.9-r2">'
+            '<script src="/dsbot/zk-unified-auth.js" data-zk-unified-auth></script>'
+            '<script src="/dsbot/zk-dispatch.js" data-zk-dispatch></script>'
+            '<script src="/dsbot/zk-brand.js" data-zk-brand></script>'
+            '<script src="/dsbot/zk-local-agent.js" data-zk-local-agent></script></head>')
     return html.replace("</head>", tags, 1)
 
 
@@ -435,6 +501,25 @@ async def proxy_to(host_state: dict, path: str, request: Request, prefix: str = 
         upstream = await client.send(req_up, stream=True)
         resp_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in HOP_HEADERS}
 
+        # 批注 5/6：原生 local-agents 按当前选中设备与勾选结果返回真实探测到的 Agent
+        if endpoint == "local-agents" and upstream.status_code == 200:
+            from . import cli_agents
+            bound = cli_agents.local_agents_for_binding()
+            if bound is not None:
+                raw = await upstream.aread()
+                await upstream.aclose()
+                await client.aclose()
+                try:
+                    data = json.loads(raw)
+                    if isinstance(data, dict) and isinstance(data.get("value"), dict):
+                        data["value"]["detected"] = bound
+                    return Response(json.dumps(data, ensure_ascii=False), status_code=200,
+                                    headers=resp_headers, media_type="application/json")
+                except Exception:
+                    pass
+                return Response(raw, status_code=200, headers=resp_headers,
+                                media_type="application/json")
+
         # state 响应补丁：把原生 cloudAuth 视图替换为章鱼中控台统一账号视图
         if endpoint == "state" and upstream.status_code == 200:
             raw = await upstream.aread()
@@ -463,15 +548,23 @@ async def proxy_to(host_state: dict, path: str, request: Request, prefix: str = 
                 pass
             return Response(raw, status_code=200, headers=resp_headers, media_type="application/json")
 
-        # 原生 index.html 追加统一登录入口脚本（只增不减，不改上游构建产物）
+        # 原生 index.html 追加统一登录入口与品牌覆写（只增不减，不改上游构建产物）
         ctype = upstream.headers.get("content-type", "")
         if ctype.startswith("text/html") and (path in ("", "index.html") or path.endswith("/index.html")):
             raw = await upstream.aread()
             await upstream.aclose()
             await client.aclose()
-            html = _inject_unified_script(raw.decode("utf-8", "replace"))
+            html = _brandify_text(_inject_unified_script(raw.decode("utf-8", "replace")))
             resp_headers["Cache-Control"] = "no-cache"
             return Response(html, status_code=upstream.status_code, headers=resp_headers, media_type=ctype)
+        # 原生静态 JS/CSS 的品牌串统一为 CHT-BOT（小写 ds-bot 标识与 JSON 业务数据零改动）
+        if ctype.startswith(("application/javascript", "text/javascript", "text/css")):
+            raw = await upstream.aread()
+            await upstream.aclose()
+            await client.aclose()
+            resp_headers["Cache-Control"] = "no-cache"
+            text = _brandify_text(raw.decode("utf-8", "replace"))
+            return Response(text, status_code=upstream.status_code, headers=resp_headers, media_type=ctype)
         loc = resp_headers.get("location") or resp_headers.get("Location")
         if loc:
             if loc.startswith("./"):

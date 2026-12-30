@@ -1,0 +1,21 @@
+/* 章鱼中控台品牌覆写（只增外观，零改 DS-Bot 上游源码）
+   右侧栏原生 whale 蓝鲸图标 → 绿色章鱼（复用项目已有 /static/logo.png） */
+.bt-mark[data-shape="whale"] {
+  background-image: url("/static/logo.png") !important;
+  background-size: contain !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.bt-mark[data-shape="whale"] > svg,
+.bt-mark[data-shape="whale"] > img,
+.bt-mark[data-shape="whale"] > .bt-mark-live,
+.bt-mark:has(> .bt-mark[data-shape="whale"]) > .bt-mark-live {
+  display: none !important;
+}
+.bt-mark:has(> .bt-mark[data-shape="whale"]) {
+  background-image: none !important;
+}
+/* 批注：去掉 CEO 头像右下角的 Main Bot 星形徽章（只增外观，零改上游源码） */
+.bt-badge, .bt-badge-main { display: none !important; }

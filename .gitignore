@@ -56,3 +56,7 @@ data/dsbot-hosts/
 data/console_mcp_calls.jsonl
 plugins/console-bridge/node_modules/
 *.hprof
+
+# ===== V0.1.10 运行时数据（本地 Agent 探测缓存 / 维护日志） =====
+data/cli_agents/
+data/*.jsonl

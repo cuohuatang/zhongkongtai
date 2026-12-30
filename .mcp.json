@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "agentation": {
+      "command": "node",
+      "args": [
+        "/root/.codebuddy/skills/cht-Xui-mcp/mcp/dist/cli.js",
+        "server"
+      ],
+      "env": {
+        "AGENTATION_STORE": "sqlite",
+        "AGENTATION_EVENT_RETENTION_DAYS": "7",
+        "AGENTATION_CORS_ORIGINS": "https://ae9a31cfd61650bb6.app.workbuddy.host"
+      }
+    }
+  }
+}

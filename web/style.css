@@ -1002,3 +1002,93 @@ main.shell.left-collapsed .right-pane{flex:1 1 auto !important;width:100% !impor
 }
 
 /* V0.1.9：右栏保持 DS-Bot 原生结构；仅左栏收起全屏与后台只读状态，不增项目/角色切换 UI */
+
+/* ===== 批注增量：浅色主题可读性 + 轻量拖动条（只增不减，深色主题零影响） ===== */
+html[data-theme="light"] .rtitle,
+html[data-theme="light"] .deploy-strip,
+html[data-theme="light"] #xDeployMsg,
+html[data-theme="light"] .batch-label,
+html[data-theme="light"] .hwb-detail,
+html[data-theme="light"] .chip,
+html[data-theme="light"] .chip.model,
+html[data-theme="light"] .lp-collapse,
+html[data-theme="light"] .lp-expand,
+html[data-theme="light"] .dsh-title,
+html[data-theme="light"] .dsh-sub,
+html[data-theme="light"] #view-chat .chat-head span:first-child { color:var(--tx) !important }
+html[data-theme="light"] .dsh-sub,
+html[data-theme="light"] .batch-hint,
+html[data-theme="light"] .hwb-detail { color:#475782 !important }
+/* 一键脚本按钮：浅色主题下取消把蓝字覆写到蓝底的错误规则 */
+html[data-theme="light"] .deploy-btns a,
+html[data-theme="light"] .deploy-btns button { color:#fff !important; background:#3b62e8 !important; border-color:#3b62e8 !important }
+html[data-theme="light"] .lp-collapse:hover,
+html[data-theme="light"] .lp-expand:hover,
+html[data-theme="light"] .chip:hover,
+html[data-theme="light"] .chip.on { color:#fff !important }
+
+/* 拖动条：3px 细线 + 居中短握把，默认低调，悬停/拖动高亮 */
+.splitter{width:3px;background:transparent;position:relative;z-index:4}
+.splitter::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:3px;height:34px;border-radius:999px;background:rgba(59,98,232,.28);transition:height .15s,background .15s}
+.splitter:hover::after,.splitter.drag::after{height:56px;background:var(--blue)}
+.x-split-mask{position:fixed;inset:0;z-index:9998;cursor:col-resize;background:transparent}
+
+/* ========== V0.1.9 方案 B：设备与远控逐台管理简洁视图（原四段表单保留在高级设置） ========== */
+.fb-advmode{display:none;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;
+  padding:8px 12px;border:1px solid var(--blue-line);border-radius:8px;background:var(--blue-soft);
+  font-size:11px;color:var(--tx)}
+.fb-advmode.on{display:flex}
+.fb-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.fb-head h3{margin-bottom:3px}
+.fb-head .cfg-tip{margin-bottom:0}
+.fb-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin:14px 0;padding-bottom:8px}
+.fb-tab{border:1px solid transparent;background:transparent;color:var(--fg2);border-radius:7px;
+  padding:6px 13px;font:600 11.5px inherit;cursor:pointer}
+.fb-tab:hover{color:var(--tx)}
+.fb-tab.on{background:var(--blue-soft);border-color:var(--blue-line);color:var(--blue)}
+.fb-view{display:none}
+.fb-view.on{display:block}
+.fb-split{display:flex;gap:12px;min-height:318px}
+.fb-devlist{width:184px;flex:none;border-right:1px solid var(--line);padding-right:10px}
+.fb-di{padding:9px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:7px;
+  cursor:pointer;background:var(--panel)}
+.fb-di:hover{border-color:var(--blue-line)}
+.fb-di.on{border:1.5px solid var(--blue);background:var(--blue-soft)}
+.fb-di .nm{font-weight:700;font-size:11.5px;display:block;color:var(--tx)}
+.fb-di .sm{font-size:10px;color:var(--fg3);margin-top:2px}
+.fb-detail{flex:1;min-width:0}
+.fb-hero{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;
+  border-radius:8px;background:var(--blue-soft);border:1px solid var(--blue-line);margin-bottom:10px}
+.fb-hero b{font-size:13px;color:var(--tx)}
+.fb-hero .sm{font-size:10.5px;color:var(--fg2);margin-top:2px}
+.fb-hero .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.fb-line{display:flex;align-items:center;gap:9px;padding:10px 2px;border-bottom:1px solid var(--line);
+  font-size:11.5px;color:var(--tx)}
+.fb-line:last-child{border-bottom:0}
+.fb-line label{width:76px;flex:none;color:var(--fg3);font-size:10.5px}
+.fb-line .sp{flex:1}
+.fb-line input[type=password]{flex:1;max-width:280px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--tx);border-radius:6px;padding:5px 9px;font:11px inherit}
+.fb-tag{display:inline-flex;align-items:center;border-radius:99px;padding:2px 8px;font-size:10px;
+  font-weight:700;background:var(--blue-soft);color:var(--blue)}
+.fb-tag.ok{background:rgba(29,178,122,.16);color:var(--green)}
+.fb-tag.off{background:var(--panel2);color:var(--fg3)}
+.fb-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);
+  margin-right:5px;vertical-align:middle}
+.fb-dot.off{background:var(--fg3)}
+.fb-opts{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.fb-opt{border:1px solid var(--line);border-radius:8px;padding:10px 11px;background:var(--panel)}
+.fb-opt.sel{border:1.5px solid var(--blue);background:var(--blue-soft)}
+.fb-opt b{font-size:11.5px;display:block;color:var(--tx)}
+.fb-opt p{font-size:10px;color:var(--fg2);margin-top:4px;line-height:1.5}
+.fb-status{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;
+  border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:10.5px;
+  color:var(--fg2);margin-top:12px}
+.fb-diag{display:none;margin-top:10px;border:1px solid var(--line);border-radius:8px;background:#fff;
+  color:#1e2c52;padding:12px 14px;font:10.5px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace;
+  white-space:pre-wrap;max-height:220px;overflow-y:auto}
+.fb-diag.on{display:block}
+html[data-theme="light"] .fb-di{background:#fff}
+html[data-theme="light"] .fb-diag{background:#fff;color:#1e2c52}
+.zk-fleet-clean .c-side{display:none}

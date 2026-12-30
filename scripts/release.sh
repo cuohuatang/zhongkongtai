@@ -106,6 +106,18 @@ if [ -d third_party/dsh-Go/app ]; then
   (cd third_party/dsh-Go/app && "$FLUTTER_BIN" build apk --release --target-platform android-arm64 >/tmp/zk-flutter-build.log 2>&1) || {
     tail -30 /tmp/zk-flutter-build.log; echo "Flutter APK 构建失败" >&2; exit 1; }
   APK="third_party/dsh-Go/app/build/app/outputs/flutter-apk/app-arm64-release.apk"
+  # 签名一致性护栏：历史所有版本均使用同一签名证书（SHA-256 dfa6f2ac…8849）。
+  # 沙箱重建若生成新的 ~/.android/debug.keystore，会导致已安装用户升级时报「签名不一致」，发布前必须拦下。
+  APKSIGNER=$(ls /opt/android-sdk/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+  if [ -n "$APKSIGNER" ] && [ -s "$APK" ]; then
+    CERT=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | awk -F': ' '/Signer #1 certificate SHA-256 digest/{print $2}')
+    EXPECT="dfa6f2ac8071ab2bc23d599f38cc0b316a8d0bf57a329a102c0234cec79a8849"
+    if [ "$CERT" != "$EXPECT" ]; then
+      echo "APK 签名与历史版本不一致（$CERT != $EXPECT），会导致已安装用户无法覆盖升级；请先恢复 /root/.android/debug.keystore" >&2
+      exit 1
+    fi
+    echo "APK 签名一致性校验通过：$CERT"
+  fi
 fi
 
 echo "== [6/7] 上传 Release $VER =="

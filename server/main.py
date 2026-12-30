@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from qrcode.image.svg import SvgPathImage
 
-from . import bot_hub, cloud_links, computer_use, config_store, console_ext, console_mcp, dispatch, dsh, dsbot_bridge, dsbot_fleet, fleet_state, model_hub, plugins, power, remote_native, shop_steward, updater, user_auth, workspaces
+from . import bot_hub, cli_agents, cloud_links, computer_use, config_store, console_ext, console_mcp, dispatch, dsh, dsbot_bridge, dsbot_fleet, fleet_state, model_hub, plugins, power, remote_native, shop_steward, updater, user_auth, workspaces
 from .config import load_devices_config, load_env
 from .models import DeviceConfig, Heartbeat, Task, TaskCreate
 from .state import Hub
@@ -653,6 +653,22 @@ def agent_report_engines(payload: dict):
     return {"ok": True}
 
 
+@app.get("/api/devices/{device_id}/cli-agents")
+async def device_cli_agents(device_id: str, refresh: bool = False):
+    """批注 5/6：按设备真实探测已安装的本地 Agent CLI（不虚构）。"""
+    check_auth(None)
+    return await cli_agents.detect_for_device(hub, device_id, refresh=refresh)
+
+
+@app.post("/api/devices/{device_id}/cli-agents/bind")
+def device_cli_agents_bind(device_id: str, payload: dict | None = None):
+    """把创建弹窗中勾选的设备与 Agent 绑定到原生 Local agent 列表。"""
+    check_auth(None)
+    body = payload or {}
+    routes = body.get("routes") if isinstance(body.get("routes"), list) else []
+    return cli_agents.set_binding(device_id, routes, body.get("agents") if isinstance(body.get("agents"), list) else None)
+
+
 @app.get("/api/computer-use/policy/{device_id}")
 def computer_use_policy(device_id: str):
     """Agent 轮询：按观看者数量动态调节真画面帧率与心跳频率。"""
@@ -858,6 +874,45 @@ app.include_router(dispatch.router)
 # 角色 Host 通配路由须先于 chief 的 /dsbot/{path:path} 注册
 app.include_router(dsbot_fleet.router)
 app.include_router(dsbot_bridge.router)
+
+# ---------- cht-Xui-mcp V0.0.11 网页批注同源代理 ----------
+# 公网分享链接下浏览器无法直连沙箱 127.0.0.1:4747，由章鱼中控台同源转发批注请求。
+@app.api_route("/xui-api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT", "OPTIONS"])
+async def xui_api_proxy(path: str, request: Request):
+    import httpx
+    if not path or ".." in path:
+        raise HTTPException(400, "invalid path")
+    target = "http://127.0.0.1:4747/" + path
+    if request.url.query:
+        target += "?" + request.url.query
+    body = await request.body() if request.method not in ("GET", "HEAD") else b""
+    headers = {k: v for k, v in request.headers.items()
+               if k.lower() not in ("host", "content-length", "accept-encoding", "connection")}
+    try:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(60.0))
+        up = await client.request(request.method, target, headers=headers, content=body)
+    except Exception as e:
+        return JSONResponse({"error": f"批注服务不可用：{e}"}, status_code=502)
+    ctype = up.headers.get("content-type", "")
+    common = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    if ctype.startswith("text/event-stream"):
+        async def _stream():
+            try:
+                async for chunk in up.aiter_raw():
+                    if chunk:
+                        yield chunk
+            finally:
+                await up.aclose()
+                await client.aclose()
+        return StreamingResponse(_stream(), status_code=up.status_code,
+                                 media_type=ctype, headers=common)
+    try:
+        return Response(content=up.content, status_code=up.status_code,
+                        media_type=ctype or None, headers=common)
+    finally:
+        await up.aclose()
+        await client.aclose()
+
 
 # ---------- 静态页面 / PWA ----------
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

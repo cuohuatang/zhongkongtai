@@ -1,6 +1,9 @@
 /* 中控台前端：WebSocket 实时状态 + 桌面墙/数据看板双视图 + 群控 + 任务流。*/
 let password = sessionStorage.getItem('zk_password') || '';
 let authToken = sessionStorage.getItem('zk_token') || '';   // 用户登录令牌（懒猪官报价器原生语义）
+let setPage = 'overview'; // 后台设置当前页（提前声明，避免早期渲染 TDZ）
+let zkFleetAdv = false, zkFleetSel = '', zkFleetSubTab = 'device'; // 方案 B：设备与远控简洁视图状态
+window.zkAuthToken = authToken; // 同源 iframe 增量脚本读取（只增镜像）
 let me = null;                                              // 当前登录用户
 // V0.1.0：云服务器连接目标（空 = 本机中控台）
 const CLOUD_BASE_KEY = 'zk_cloud_base';
@@ -35,6 +38,7 @@ function setCloudApiKey(key, header) {
 })();
 let ws = null;
 let state = { devices: [], tasks: [] };
+window.zkState = state; // 同源 iframe 增量脚本读取设备清单（只增镜像）
 let currentView = 'wall';           // wall=桌面墙（默认主界面） | deck=数据看板
 let snapshotTick = 0;               // 预览图刷新计数，用于绕过缓存
 var xSelectedId = null;             // 当前选中并直控的设备
@@ -148,7 +152,7 @@ async function authSubmit() {
       err.textContent = (d.detail || '失败，请重试') + (authMode === 'login' ? '（注意浏览器是否自动填了旧账号，可用绑定邮箱找回密码）' : '');
       return;
     }
-    authToken = d.token; me = d.user;
+    authToken = d.token; window.zkAuthToken = authToken; me = d.user;
     sessionStorage.setItem('zk_token', authToken);
     sessionStorage.removeItem('zk_password');
     zkSyncAuthCookie();
@@ -177,14 +181,14 @@ async function authForgotSubmit() {
 function authUsePwd() {
   const v = prompt('输入中控台访问口令（管理员通道）：', '');
   if (v === null) return;
-  authToken = ''; sessionStorage.removeItem('zk_token');
+  authToken = ''; window.zkAuthToken = ''; sessionStorage.removeItem('zk_token');
   password = v; sessionStorage.setItem('zk_password', v);
   zkSyncAuthCookie();
   document.getElementById('authGate').hidden = true;
   connect();
 }
 function authLogout() {
-  authToken = ''; password = ''; me = null;
+  authToken = ''; window.zkAuthToken = ''; password = ''; me = null;
   sessionStorage.removeItem('zk_token'); sessionStorage.removeItem('zk_password');
   zkSyncAuthCookie();
   authOpen('login');
@@ -196,7 +200,7 @@ async function authBoot() {
       const d = await (await fetch(`/api/auth/whoami?token=${encodeURIComponent(authToken)}`)).json();
       if (d.reason === 'ok') { me = d.user; zkSyncAuthCookie(); connect(); return; }
     } catch (e) { /* fallthrough */ }
-    authToken = ''; sessionStorage.removeItem('zk_token');
+    authToken = ''; window.zkAuthToken = ''; sessionStorage.removeItem('zk_token');
   }
   if (password) { zkSyncAuthCookie(); connect(); return; }   // 旧管理口令通道：会话里已有口令则直接进
   zkSyncAuthCookie();
@@ -228,7 +232,7 @@ function toggleRightPane(forceExpand) {
   if (expand) loadChat(); else render();
 }
 
-/** 章鱼中控台统一登录态 Cookie：DS-Bot iframe 同源读取，使登录注册合成一个大系统 */
+/** 章鱼中控台统一登录态 Cookie：CHT-BOT iframe 同源读取，使登录注册合成一个大系统 */
 function zkSyncAuthCookie() {
   const v = authToken ? authToken : (password ? 'legacy:' + password : '');
   if (v) document.cookie = `zk_auth_token=${encodeURIComponent(v)}; path=/; SameSite=Lax`;
@@ -546,6 +550,7 @@ function render() {
       ${t.result ? `<span style="color:var(--fg2)">${escapeHtml(t.result.slice(0,80))}</span>` : ''}
       ${t.state === 'pending' ? `<button onclick="approve('${t.id}')">✓ 审批通过</button>` : ''}
     </div>`).join('') || '<p style="color:var(--fg3)">暂无任务。</p>';
+  if (typeof setPage !== 'undefined' && setPage === 'fleet' && !zkFleetAdv) zkRenderFleetB();
 }
 
 /* ---------- 语音入口（V0.04，浏览器原生 Web Speech API） ---------- */
@@ -652,6 +657,7 @@ function renderSettings() {
   loadModelHub(d.model);
   loadRemoteNative();
   loadPlugins();
+  if (typeof setPage !== 'undefined' && setPage === 'fleet' && !zkFleetAdv) zkRenderFleetB();
 }
 
 async function loadPlugins() {
@@ -1125,23 +1131,48 @@ function xRemoteTool(kind) {
 
 /* ---------- 可拖拽右栏宽度 ---------- */
 function xLoadPaneWidth() {
-  const w = Number(localStorage.getItem('zk_right_w') || 0);
+  const w = parseFloat(localStorage.getItem('zk_right_w') || '0');
   const rp = document.getElementById('rightPane');
-  if (w >= 300 && rp) rp.style.width = Math.min(w, window.innerWidth * .78) + 'px';
+  if (w >= 300 && rp && document.documentElement.clientWidth > 900) {
+    rp.style.width = Math.min(w, window.innerWidth * .78) + 'px';
+  }
 }
 (function () {
   const sp = document.getElementById('xSplit');
   const rp = document.getElementById('rightPane');
   if (!sp || !rp) return;
-  sp.addEventListener('mousedown', e => {
-    sp.classList.add('drag'); e.preventDefault();
+  // 全屏透明遮罩接管拖动事件：鼠标划过右侧 iframe 时不会中断拖动
+  const startDrag = (clientX) => {
+    sp.classList.add('drag');
+    const mask = document.createElement('div');
+    mask.className = 'x-split-mask';
+    document.body.appendChild(mask);
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
     const mv = ev => {
-      const w = Math.max(300, Math.min(window.innerWidth * .78, window.innerWidth - ev.clientX));
-      rp.style.width = w + 'px';
+      const x = ev.touches ? ev.touches[0].clientX : ev.clientX;
+      const w = Math.max(300, Math.min(window.innerWidth * .78, window.innerWidth - x));
+      rp.style.width = Math.round(w) + 'px';
     };
-    const up = () => { sp.classList.remove('drag'); localStorage.setItem('zk_right_w', rp.style.width); window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
-  });
+    const up = () => {
+      sp.classList.remove('drag');
+      mask.remove();
+      document.body.style.userSelect = prevSelect;
+      localStorage.setItem('zk_right_w', rp.style.width);
+      window.removeEventListener('mousemove', mv);
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('touchmove', mv);
+      window.removeEventListener('touchend', up);
+    };
+    window.addEventListener('mousemove', mv);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('touchmove', mv, { passive: true });
+    window.addEventListener('touchend', up);
+    mv({ clientX });
+  };
+  sp.addEventListener('mousedown', e => { e.preventDefault(); startDrag(e.clientX); });
+  sp.addEventListener('touchstart', e => { e.preventDefault(); startDrag(e.touches[0].clientX); }, { passive: false });
+  sp.addEventListener('dblclick', () => { rp.style.width = ''; localStorage.removeItem('zk_right_w'); });
 })();
 
 /* ---------- DSH-Go 原生输入栏 ---------- */
@@ -1421,7 +1452,7 @@ async function saveSettings() {
    原则：原有 cfg-sec 表单与逻辑（经过回归验证）一律不动，只重组导航。
    =================================================================== */
 const SET_GROUPS = [
-  { g: '控制中心', items: [['overview', '▦ 概览 · 驾驶舱'], ['fleet', '🖥 设备与远控', ['devices', 'cross', 'rustdesk', 'remote']], ['connect', '🔗 连接', ['cloud', 'network', 'qr']]] },
+  { g: '控制中心', items: [['overview', '▦ 概览 · 驾驶舱'], ['fleet', '🖥 设备与远控', ['fleet_b']], ['connect', '📱 手机连接', ['cloud', 'network', 'qr']]] },
   { g: 'BOT 中枢', items: [['team', '👥 团队', ['bots']], ['agent', '🧠 Agent 预设', ['dsh']]] },
   { g: '能力', items: [['models', '⚡ 模型'], ['engines', '🛠 工具 · 操作引擎'], ['market_ext', '🧩 插件', ['market', 'skills']], ['dsbot_hosts', '🐙 DSH Host 编排']] },
   { g: '系统', items: [['security_perms', '🔑 账户与安全', ['security', 'perms']], ['general', '⚙ 通用', ['voice']], ['appearance', '🎨 外观'], ['usage', '📈 用量'], ['about', '⬡ 关于 · 更新']] },
@@ -1429,7 +1460,6 @@ const SET_GROUPS = [
 const SET_LABELS = Object.fromEntries(SET_GROUPS.flatMap(g => g.items.map(it => [it[0], it[1]])));
 const SET_PAGES = Object.fromEntries(SET_GROUPS.flatMap(g => g.items.map(it => [it[0], it[2] || [it[0]]])));
 const setCollapsed = {};
-let setPage = 'overview';
 let cloudData = { links: [], active_id: null, tailscale: {} };
 
 function buildSetNav() {
@@ -1455,13 +1485,23 @@ function filterSetNav() {
 function switchSetPage(pg) {
   setPage = pg || 'overview';
   document.querySelectorAll('#setNav .cn-i').forEach(b => b.classList.toggle('on', b.dataset.page === setPage));
-  // 一键展示该导航项挂载的全部原生设置页（原表单逻辑不变）
-  const pages = SET_PAGES[setPage] || [setPage];
+  // 方案 B：设备与远控默认逐台管理简洁视图；原生四段表单完整保留在「展开高级配置」
+  const adv = setPage === 'fleet' && zkFleetAdv;
+  if (setPage !== 'fleet') zkFleetAdv = false;
+  const pages = setPage === 'fleet' ? (adv ? ['devices', 'cross', 'rustdesk', 'remote'] : ['fleet_b']) : (SET_PAGES[setPage] || [setPage]);
+  document.getElementById('fbAdvBar')?.classList.toggle('on', adv);
+  document.querySelector('#settingsMask .c-body')?.classList.toggle('zk-fleet-clean', setPage === 'fleet' && !adv);
   document.querySelectorAll('.c-main .cfg-sec').forEach(s => s.classList.toggle('show', pages.includes(s.dataset.pg)));
   const crumb = document.getElementById('setCrumb');
   if (crumb) {
     const grp = SET_GROUPS.find(g => g.items.some(([k]) => k === setPage));
-    crumb.textContent = `${grp ? grp.g : '设置'} / ${SET_LABELS[setPage] || setPage}`;
+    crumb.textContent = `${grp ? grp.g : '设置'} / ${SET_LABELS[setPage] || setPage}${adv ? ' / 高级配置' : ''}`;
+  }
+  if (setPage === 'fleet' && !adv) {
+    zkRenderFleetB();
+    document.querySelectorAll('.fb-tab').forEach(b => b.classList.toggle('on', b.dataset.fbtab === zkFleetSubTab));
+    document.getElementById('fbDeviceView')?.classList.toggle('on', zkFleetSubTab === 'device');
+    document.getElementById('fbServiceView')?.classList.toggle('on', zkFleetSubTab === 'service');
   }
   if (setPage === 'overview') renderSetOverview();
   if (setPage === 'usage') renderSetUsage();
@@ -1472,6 +1512,98 @@ function switchSetPage(pg) {
   if (pages.includes('engines')) loadComputerUse();
   if (pages.includes('bots')) loadBotSettings();
   if (pages.includes('dsbot_hosts')) loadHostPanel();
+}
+
+/* ---------- V0.1.9 方案 B：设备与远控逐台管理（只增视图，原四段表单 100% 保留） ---------- */
+function zkFleetTab(tab) {
+  zkFleetSubTab = tab === 'service' ? 'service' : 'device';
+  zkFleetAdv = false;
+  switchSetPage('fleet');
+}
+function zkFleetAdvanced(on, anchorPg) {
+  zkFleetAdv = !!on;
+  switchSetPage('fleet');
+  if (anchorPg) {
+    const sec = document.querySelector(`.c-main .cfg-sec[data-pg="${anchorPg}"]`);
+    if (sec) {
+      sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      sec.style.outline = '2px solid var(--blue)';
+      setTimeout(() => { sec.style.outline = ''; }, 2200);
+    }
+  }
+}
+function zkFleetSelect(id) { zkFleetSel = id; zkRenderFleetB(); }
+function zkFleetDiag() { document.getElementById('fbDiag')?.classList.toggle('on'); }
+
+function zkRenderFleetB() {
+  const devs = (typeof state !== 'undefined' && state && state.devices) ? state.devices : [];
+  const list = document.getElementById('fbDevList'), det = document.getElementById('fbDetail');
+  if (!list || !det) return;
+  const prevInp = det.querySelector('input[data-token]');
+  const keep = prevInp && prevInp.value ? { id: prevInp.dataset.token, v: prevInp.value } : null;
+  if (!devs.length) {
+    list.innerHTML = '<p class="cfg-tip">还没有设备。</p>';
+    det.innerHTML = '<p class="cfg-tip">请先在 config/devices.yaml 中添加设备。</p>';
+    return;
+  }
+  if (!zkFleetSel || !devs.some(d => d.id === zkFleetSel)) zkFleetSel = devs[0].id;
+  const tokens = (typeof cfgCache !== 'undefined' && cfgCache && cfgCache.power_tokens) || {};
+  const live = (typeof xExt !== 'undefined' && xExt && xExt.remote && xExt.remote.live) || {};
+  const isOn = d => d.agent === 'online' || d.agent === 'busy' || d.power === 'on';
+  const isLive = d => !!(live[d.id] || d.live || d.frame);
+  list.innerHTML = devs.map(d => `<div class="fb-di ${d.id === zkFleetSel ? 'on' : ''}" onclick="zkFleetSelect('${escapeAttr(d.id)}')">
+    <span class="fb-dot ${isOn(d) ? '' : 'off'}"></span><span class="nm">${escapeHtml(d.name)}</span>
+    <div class="sm">${escapeHtml(d.id)} · ${escapeHtml(d.os || '')}</div></div>`).join('');
+  const d = devs.find(x => x.id === zkFleetSel) || devs[0];
+  const tk = tokens[d.id] || { configured: false };
+  det.innerHTML = `
+    <div class="fb-hero">
+      <div><b>${escapeHtml(d.name)}</b><div class="sm">${isOn(d) ? '设备已连接 · 可直控桌面' : '未连接 · 运行一键脚本即可自动上线'}</div></div>
+      <div class="btns">
+        <a class="mini" href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.bat${P()}">⬇ Win 一键脚本</a>
+        <a class="mini" href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.sh${P()}">⬇ Linux</a>
+        <button class="mini" onclick="xSelectDev('${escapeAttr(d.id)}');closeSettings()">查看实时桌面</button>
+      </div>
+    </div>
+    <div class="fb-line"><label>开机卡</label>
+      <input type="password" data-token="${escapeAttr(d.id)}" placeholder="${tk.configured ? '留空不改' : '粘贴开机卡 token'}" autocomplete="off">
+      <span class="fb-tag ${tk.configured ? 'ok' : 'off'}">${tk.configured ? '已配置' : '未配置'}</span>
+      <button class="mini" onclick="saveSettings()">保存</button>
+    </div>
+    <div class="fb-line"><label>远控方式</label>
+      <span class="fb-tag ${isLive(d) ? 'ok' : ''}">${isLive(d) ? '实时桌面 · 已连接' : '实时桌面 · 推荐'}</span>
+      <span class="sp"></span><button class="mini" onclick="zkFleetTab('service')">切换 ›</button>
+    </div>
+    <div class="fb-line"><label>连接测试</label>
+      <span style="color:var(--fg3)">${isOn(d) ? '在线，可查状态与直控' : '等待设备 Agent 上报'}</span>
+      <span class="sp"></span><button class="mini" onclick="power('${escapeAttr(d.id)}','status')">🔌 查连接状态</button>
+    </div>
+    <div class="fb-line"><label>更多</label>
+      <span style="color:var(--fg3)">CrossDesk / RustDesk 原生凭据、导入导出、诊断</span>
+      <button class="mini" onclick="zkFleetAdvanced(true)">展开 ›</button>
+    </div>`;
+  if (keep) {
+    const el = det.querySelector(`input[data-token="${CSS.escape ? CSS.escape(keep.id) : keep.id}"]`);
+    if (el) el.value = keep.v;
+  }
+  const svc = document.getElementById('fbService');
+  if (svc) svc.innerHTML = `<div class="fb-opts">
+      <div class="fb-opt sel"><b><span class="fb-dot"></span>实时桌面 · 零配置（推荐）</b>
+        <p>在目标电脑运行一键脚本，自动上报真画面，网页 / 手机 / 桌面通用。</p>
+        <div style="margin-top:10px"><button class="mini" onclick="zkFleetAdvanced(true,'remote')">配置与部署 ›</button></div></div>
+      <div class="fb-opt"><b><span class="fb-dot off"></span>CrossDesk</b>
+        <p>设备 ID + 密码原生远控，支持导入导出原生配置。</p>
+        <div style="margin-top:10px"><button class="mini" onclick="zkFleetAdvanced(true,'cross')">原生配置 ›</button></div></div>
+      <div class="fb-opt"><b><span class="fb-dot off"></span>RustDesk 兜底</b>
+        <p>CrossDesk 异常时人工接管，保留原生字段与凭据。</p>
+        <div style="margin-top:10px"><button class="mini" onclick="zkFleetAdvanced(true,'rustdesk')">原生配置 ›</button></div></div>
+    </div>`;
+  const onN = devs.filter(isOn).length, liveN = devs.filter(isLive).length;
+  const st = document.getElementById('fbStatus');
+  if (st) st.innerHTML = `<span><span class="fb-dot ${onN ? '' : 'off'}"></span>${devs.length} 台设备 · ${onN} 台在线 · ${liveN} 路实时画面</span>
+    <button class="mini" onclick="zkFleetDiag()">诊断详情 ›</button>`;
+  const dg = document.getElementById('fbDiag');
+  if (dg) dg.textContent = (document.getElementById('diagBox')?.innerText) || '诊断加载中…';
 }
 async function renderSetOverview() {
   const box = document.getElementById('ovBody');
@@ -1487,7 +1619,7 @@ async function renderSetOverview() {
   <div class="ov-cap">设备舰队</div><div class="ov-cards">
     <div class="ov-card" onclick="switchSetPage('fleet')"><div class="ov-em">🖥</div><b>${on || devs.length || 0} 台在线</b><span>共 ${devs.length} 台 · 桌面墙可控</span></div>
     <div class="ov-card" onclick="switchSetPage('engines')"><div class="ov-em">🛠</div><b>操作引擎</b><span>Cua 原生 · Playwright 网页</span></div>
-    <div class="ov-card" onclick="switchSetPage('connect')"><div class="ov-em">🔗</div><b>远控连接</b><span>CrossDesk · RustDesk · 云中继</span></div>
+    <div class="ov-card" onclick="switchSetPage('connect')"><div class="ov-em">📱</div><b>手机连接</b><span>扫码连接 · 云服务器 · 网络</span></div>
   </div>
   <div class="ov-cap">BOT 团队</div><div class="ov-cards">
     ${bots.slice(0, 4).map(b => `<div class="ov-card ov-bot" onclick="switchSetPage('team')"><div class="ov-em">${b.avatar || '🤖'}</div><b>${escapeHtml(b.name)}</b><span>${escapeHtml((b.model || '默认模型') + (b.device_id ? ' · → ' + b.device_id : ''))}</span></div>`).join('')}
@@ -2489,7 +2621,7 @@ async function openNativeUri(vendor, did) {
 }
 
 /* ===================================================================
-   V0.1.4：右栏 BOT 工作界面（C 方案名册版）（原生嫁接 dsh-bots 调度员 + DSH-Bot 群聊）
+   V0.1.4：右栏 BOT 工作界面（C 方案名册版）（原生嫁接 dsh-bots 调度员 + CHT-BOT 群聊）
    规则：你只与主BOT（调度员/总管）对话；每个 BOT 可绑定设备，
    任务经该设备的 Agent 或电脑操作引擎真实执行；看门狗自动巡检。
    =================================================================== */
@@ -2506,7 +2638,7 @@ function botToggleRoster() {
   document.getElementById('botRosterToggle').textContent = on ? '☰' : '⇤';
 }
 
-/* C 方案名册：Chief 主卡 + DSH Agent 入口 + BOT 成员（分组） + 群聊 */
+/* C 方案名册：CEO 主卡 + DSH Agent 入口 + BOT 成员（分组） + 群聊 */
 function botRenderRoster() {
   const body = document.getElementById('botRosterBody');
   if (!body) return;
@@ -2527,7 +2659,7 @@ function botRenderRoster() {
     </div>`).join('');
   body.innerHTML = `
     <div class="br-chief" onclick="botSwitchMode('dispatcher')">
-      <div class="av">🐟</div><b>Chief</b><br><span>调度员 · Chief of Staff ⭐</span>
+      <div class="av"><img src="/static/logo.png" style="width:100%;height:100%;border-radius:8px;object-fit:contain"></div><b>CEO</b><br><span>调度员 · CEO of Staff ⭐</span>
     </div>
     <div class="bot-item" onclick="botSwitchMode('chat')">
       <span class="bd" style="background:#3a3f52">🛠</span>
@@ -2677,7 +2809,7 @@ function botSwitchMode(m) {
   document.getElementById('botGroupNew').hidden = m !== 'group';
   document.getElementById('botViewTitle').textContent = m === 'group' ? '👥 BOT 群聊 · 总管在群里安排分工' : '🤖 BOT 团队 · 只跟主BOT（调度员）聊';
   document.getElementById('botViewSub').textContent = m === 'group'
-    ? '群成员按顺序发言 ·「本条发给」临时选人 · Leader 统筹交付（DSH-Bot 原生）'
+    ? '群成员按顺序发言 ·「本条发给」临时选人 · Leader 统筹交付（CHT-BOT 原生）'
     : '调度员拆解需求 → 分派对口 BOT → 跟进汇报 · 看门狗 5 分钟巡检（dsh-bots 原生）';
   if (m === 'chat') return;
   botLoadOverview();
@@ -2788,7 +2920,7 @@ async function botLoadGroup() {
   botGroupId = sel.value || (botCache.groups[0] || {}).id || '';
   const list = document.getElementById('botChatList');
   list.innerHTML = '';
-  if (!botGroupId) { botMsg(list, 'bot', '还没有群。点「✚ 建群」，选 2~16 名成员（DSH-Bot 原生规则），由 Leader 统筹交付。', '👥 群聊'); return; }
+  if (!botGroupId) { botMsg(list, 'bot', '还没有群。点「✚ 建群」，选 2~16 名成员（CHT-BOT 原生规则），由 Leader 统筹交付。', '👥 群聊'); return; }
   try {
     const d = await (await fetch(`/api/bots/groups/${botGroupId}/messages${P()}`)).json();
     const g = (botCache.groups || []).find(x => x.id === botGroupId);
@@ -2902,7 +3034,7 @@ async function loadBotSettings() {
       <div class="fact-row"><span>绑定设备</span><em>${s.bound_devices} 台</em></div>
       <div class="fact-row"><span>看门狗间隔</span><em>${s.watchdog_interval / 60} 分钟（dsh-bots 原生）</em></div>
       <div class="fact-row"><span>任务状态</span><em>${escapeHtml(tasks)}</em></div>
-      <div class="fact-row"><span>源码基准</span><em>dsh-bots @ e3d66618 · DSH-Bot @ b505fe46 · 均 MIT</em></div>`;
+      <div class="fact-row"><span>源码基准</span><em>dsh-bots @ e3d66618 · CHT-BOT @ b505fe46 · 均 MIT</em></div>`;
   } catch (e) {
     document.getElementById('botFacts').innerHTML = '<div class="fact-row"><span>加载失败</span><em class="no">接口不可达</em></div>';
   }
@@ -3440,7 +3572,7 @@ async function loadHostPanel() {
 }
 
 function zkSwitchHost(role) {
-  // 仅保留给原生插件内部跳转；主界面固定 Chief 单入口，不展示英文角色切换按钮
+  // 仅保留给原生插件内部跳转；主界面固定 CEO 单入口，不展示英文角色切换按钮
   const frame = document.getElementById('dsbotFrame');
   if (!frame) return;
   zkHostRole = role || 'chief';
