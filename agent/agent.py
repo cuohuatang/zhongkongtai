@@ -43,7 +43,9 @@ except ImportError:
 try:
     import pyautogui
     pyautogui.FAILSAFE = False
-except ImportError:
+except Exception:
+    # 无图形桌面（如无头 Linux / 服务会话）时 pyautogui 会抛 DisplayConnectionError，
+    # 此时降级为纯心跳 + 画面采集，不影响 Agent 上线。
     pyautogui = None
 
 

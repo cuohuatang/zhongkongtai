@@ -267,6 +267,15 @@ def zk_local_agent_js():
                     headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/dsbot/zk-settings-sync.js")
+def zk_settings_sync_js():
+    """双链同步：右栏 iframe 接收后台设置中心下发的实时配置快照。"""
+    p = ROOT / "web" / "zk-settings-sync.js"
+    return Response(p.read_text(encoding="utf-8") if p.exists() else "",
+                    media_type="application/javascript; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
 def _inject_unified_script(html: str) -> str:
     if "zk-unified-auth.js" in html or "</head>" not in html:
         return html
@@ -275,7 +284,8 @@ def _inject_unified_script(html: str) -> str:
             '<script src="/dsbot/zk-unified-auth.js" data-zk-unified-auth></script>'
             '<script src="/dsbot/zk-dispatch.js" data-zk-dispatch></script>'
             '<script src="/dsbot/zk-brand.js" data-zk-brand></script>'
-            '<script src="/dsbot/zk-local-agent.js" data-zk-local-agent></script></head>')
+            '<script src="/dsbot/zk-local-agent.js" data-zk-local-agent></script>'
+            '<script src="/dsbot/zk-settings-sync.js" data-zk-settings-sync></script></head>')
     return html.replace("</head>", tags, 1)
 
 

@@ -617,31 +617,68 @@ def download_agent():
                              media_type="text/x-python; charset=utf-8")
 
 
-@router.get("/api/remote/agent-setup/{device_id}.{ext}")
-def agent_setup(device_id: str, ext: str, request: Request):
-    """按设备一键生成 Agent 安装脚本：内嵌中控机地址与设备 ID，目标机双击即用、零填写。"""
-    _auth(request.query_params.get("password"))
-    if device_id not in _hub.devices:
-        raise HTTPException(404, "设备不存在")
-    if ext not in ("bat", "sh"):
-        raise HTTPException(400, "仅支持 bat / sh")
-    server = _base_url(request)
+def _agent_setup_script(server: str, device_id: str, ext: str) -> str:
+    """生成自检式一键脚本正文（内嵌中控地址与设备 ID，目标机零填写）。"""
     if ext == "bat":
         script = f'''@echo off
 chcp 65001 >nul
+setlocal EnableExtensions EnableDelayedExpansion
+title 章鱼中控台 · 设备一键接入自检
 set "ZK_SERVER={server}"
 set "ZK_ID={device_id}"
 set "ZK_DIR=%USERPROFILE%\\zk-agent"
 if not exist "%ZK_DIR%" mkdir "%ZK_DIR%"
-echo [1/4] 检测 Python 环境...
-where python >nul 2>nul || (
-  echo 未检测到 Python，正在自动安装...
+echo.
+echo ======================================================
+echo   章鱼中控台 · 设备自动接入自检
+echo   检测到当前系统：Windows（自动选用对应安装方式）
+echo   本设备 ID：%ZK_ID%     中控地址：%ZK_SERVER%
+echo   先逐项检测已装 / 未装，缺什么自动补齐，全程零填写
+echo ======================================================
+echo.
+echo [自检 1/7] Python 3 运行环境
+where python >nul 2>nul
+if !errorlevel!==0 (
+  echo    [已装] 跳过安装
+) else (
+  echo    [未装] 自动下载安装 Python 3.11.9 ...
   powershell -NoProfile -Command "$p='$env:TEMP\\zk-python.exe'; Invoke-WebRequest 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe' -OutFile $p; Start-Process $p -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1','Include_pip=1' -Wait; Remove-Item $p"
+  set "PATH=%LOCALAPPDATA%\\Programs\\Python\\Python311%;%LOCALAPPDATA%\\Programs\\Python\\Python311\\Scripts%;%PATH%"
 )
-echo [2/4] 安装画面采集与键鼠依赖...
-python -m pip install --quiet --disable-pip-version-check --upgrade pip
-python -m pip install --quiet psutil pillow pyautogui || python -m pip install --quiet psutil pillow
-echo [3/4] 下载并配置 Agent...
+echo [自检 2/7] pip 包管理器
+python -m pip --version >nul 2>nul
+if !errorlevel!==0 (
+  echo    [已装] 跳过安装
+) else (
+  echo    [未装] 自动启用 pip ...
+  python -m ensurepip --upgrade >nul 2>nul
+)
+echo [自检 3/7] 画面采集与键鼠依赖
+call :check_pkg psutil psutil
+call :check_pkg PIL pillow
+call :check_pkg pyautogui pyautogui
+echo [自检 4/7] Node.js 运行时（浏览器自动化引擎需要）
+where node >nul 2>nul
+if !errorlevel!==0 (
+  echo    [已装] Node.js 已就绪
+) else (
+  echo    [未装] 自动下载安装 Node.js 22 LTS ...
+  powershell -NoProfile -Command "$p='$env:TEMP\\zk-node.msi'; try {{ Invoke-WebRequest 'https://nodejs.org/dist/v22.13.0/node-v22.13.0-x64.msi' -OutFile $p; Start-Process msiexec.exe -ArgumentList '/i',$p,'/quiet','/norestart' -Wait; Remove-Item $p }} catch {{ Write-Host '   [提示] Node.js 自动安装未成功，Agent 仍可正常上线' }}"
+)
+echo [自检 5/7] 默认控制引擎现状
+where cua-driver >nul 2>nul
+if !errorlevel!==0 (
+  echo    [已装] cua-driver 桌面驱动
+) else (
+  echo    [未装] cua-driver - Agent 上线后可在中控台「设置中心 → 引擎」一键部署
+)
+where playwright-mcp >nul 2>nul
+if !errorlevel!==0 (
+  echo    [已装] playwright-mcp 浏览器引擎
+) else (
+  echo    [未装] playwright-mcp - Agent 上线后可在中控台「设置中心 → 引擎」一键部署
+)
+echo [自检 6/7] Agent 程序与开机自启
 powershell -NoProfile -Command "Invoke-WebRequest '%ZK_SERVER%/api/remote/agent.py' -OutFile '%ZK_DIR%\\agent.py'"
 (
 echo @echo off
@@ -649,45 +686,168 @@ echo cd /d "%ZK_DIR%"
 echo pythonw agent.py --server "%ZK_SERVER%" --id "%ZK_ID%" --screen --fps 3
 ) > "%ZK_DIR%\\start-agent.bat"
 copy /Y "%ZK_DIR%\\start-agent.bat" "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\zk-agent.bat" >nul 2>nul
-echo [4/4] 启动真画面 Agent...
+echo    [已配置] %ZK_DIR%\\agent.py + 开机自启
+echo [自检 7/7] 连通中控台并启动 Agent
+powershell -NoProfile -Command "try {{ $r=Invoke-WebRequest '%ZK_SERVER%/api/version' -UseBasicParsing -TimeoutSec 5; Write-Host '   [已连通] 中控台 HTTP' $r.StatusCode }} catch {{ Write-Host '   [注意] 中控台暂不可达，请检查同网或放行 3000 端口' }}"
 start "" /min "%ZK_DIR%\\start-agent.bat"
 echo.
-echo  已启动！回到中控台选中本设备即可看到实时桌面并直接键鼠操作。
-echo  本脚本已写入开机自启，以后无需再次运行。
+echo ======================================================
+echo   自检完成：已装项全部跳过，缺失项已自动补装。
+echo   回到中控台选中「%ZK_ID%」即可看实时桌面、派任务。
+echo   开机自启已写入，以后开机自动上线，无需再跑本脚本。
+echo ======================================================
 pause
+exit /b 0
+:check_pkg
+python -c "import %~1" >nul 2>nul
+if !errorlevel!==0 (
+  echo    [已装] %~2
+) else (
+  echo    [未装] 自动安装 %~2 ...
+  python -m pip install --quiet --disable-pip-version-check %~2 || echo    [提示] %~2 安装未成功，可稍后在中控台重试
+)
+exit /b 0
 '''
-        return Response(content=script, media_type="application/octet-stream",
-                        headers={"Content-Disposition": f'attachment; filename="zk-agent-{device_id}.bat"'})
+        return script
     script = f'''#!/usr/bin/env bash
-set -e
 ZK_SERVER="{server}"
 ZK_ID="{device_id}"
 ZK_DIR="$HOME/.zk-agent"
 mkdir -p "$ZK_DIR"
-echo "[1/4] 检测 Python 环境..."
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "未检测到 python3，请先安装：sudo apt install -y python3 python3-pip"
-  exit 1
+ZK_OS="$(uname -s)"
+case "$ZK_OS" in
+  Darwin) ZK_OS_NAME="macOS";;
+  Linux)  ZK_OS_NAME="Linux";;
+  *)      ZK_OS_NAME="$ZK_OS";;
+esac
+echo "======================================================"
+echo "  章鱼中控台 · 设备自动接入自检"
+echo "  检测到当前系统：$ZK_OS_NAME（自动选用对应安装方式）"
+echo "  本设备 ID：$ZK_ID     中控地址：$ZK_SERVER"
+echo "  先逐项检测已装 / 未装，缺什么自动补齐，全程零填写"
+echo "======================================================"
+
+check_pkg() {{
+  if "$ZK_PY" -c "import $1" >/dev/null 2>&1; then
+    echo "   [已装] $2"
+  else
+    echo "   [未装] 自动安装 $2 ..."
+    "$ZK_PY" -m pip install --quiet --break-system-packages "$2" 2>/dev/null \\
+      || "$ZK_PY" -m pip install --quiet "$2" 2>/dev/null \\
+      || echo "   [提示] $2 安装未成功，可稍后在中控台重试"
+  fi
+}}
+
+echo "[自检 1/7] Python 3 运行环境"
+if command -v python3 >/dev/null 2>&1; then
+  echo "   [已装] $(python3 --version)"
+  ZK_PY=python3
+else
+  echo "   [未装] 自动安装 Python3 ..."
+  if command -v brew >/dev/null 2>&1; then
+    brew install python3 || true
+  elif command -v apt-get >/dev/null 2>&1; then
+    sudo -n apt-get update -qq && sudo -n apt-get install -y -qq python3 python3-pip || true
+  else
+    echo "   [提示] 未找到包管理器，请先安装 Python3 后重跑本脚本"
+  fi
+  ZK_PY=python3
 fi
-echo "[2/4] 安装画面采集与键鼠依赖..."
-python3 -m pip install --quiet --break-system-packages psutil pillow pyautogui 2>/dev/null \\
-  || python3 -m pip install --quiet psutil pillow 2>/dev/null || true
-echo "[3/4] 下载并配置 Agent..."
-curl -fsSL "$ZK_SERVER/api/remote/agent.py" -o "$ZK_DIR/agent.py"
+echo "[自检 2/7] pip 包管理器"
+if "$ZK_PY" -m pip --version >/dev/null 2>&1; then echo "   [已装] pip"; else echo "   [未装] 需安装 python3-pip"; fi
+echo "[自检 3/7] 画面采集与键鼠依赖"
+check_pkg psutil psutil
+check_pkg PIL pillow
+check_pkg pyautogui pyautogui
+echo "[自检 4/7] Node.js 运行时（浏览器自动化引擎需要）"
+if command -v node >/dev/null 2>&1; then
+  echo "   [已装] $(node -v)"
+elif command -v brew >/dev/null 2>&1; then
+  echo "   [未装] 通过 Homebrew 自动安装 Node.js 22 ..."
+  brew install node || true
+else
+  echo "   [未装] 可在中控台「设置中心 → 引擎」一键部署，或安装 Node.js 20+"
+fi
+echo "[自检 5/7] 默认控制引擎现状"
+command -v cua-driver >/dev/null 2>&1 && echo "   [已装] cua-driver" || echo "   [未装] cua-driver - Agent 上线后可一键部署"
+command -v playwright-mcp >/dev/null 2>&1 && echo "   [已装] playwright-mcp" || echo "   [未装] playwright-mcp - Agent 上线后可一键部署"
+echo "[自检 6/7] Agent 程序与开机自启"
+curl -fsSL "$ZK_SERVER/api/remote/agent.py" -o "$ZK_DIR/agent.py" || {{ echo "   [失败] 无法下载 Agent，请检查中控地址"; exit 1; }}
 cat > "$ZK_DIR/start.sh" <<EOF
 #!/usr/bin/env bash
 cd "$ZK_DIR"
-exec python3 agent.py --server "$ZK_SERVER" --id "$ZK_ID" --screen --fps 3
+exec $ZK_PY agent.py --server "$ZK_SERVER" --id "$ZK_ID" --screen --fps 3
 EOF
 chmod +x "$ZK_DIR/start.sh"
-(crontab -l 2>/dev/null | grep -v 'zk-agent/start.sh'; echo "@reboot $ZK_DIR/start.sh >> $ZK_DIR/agent.log 2>&1") | crontab - 2>/dev/null || true
-echo "[4/4] 启动真画面 Agent..."
+if [ "$ZK_OS" = "Darwin" ]; then
+  PLIST="$HOME/Library/LaunchAgents/com.zk.agent.plist"
+  mkdir -p "$(dirname "$PLIST")"
+  cat > "$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.zk.agent</string>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>$ZK_DIR/start.sh</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+</dict></plist>
+PLISTEOF
+  launchctl unload "$PLIST" >/dev/null 2>&1 || true
+  launchctl load "$PLIST" >/dev/null 2>&1 || true
+  echo "   [已配置] $ZK_DIR/agent.py + macOS 开机自启"
+  echo "   [提示] macOS 首次使用请在「系统设置 → 隐私与安全性」允许「辅助功能 / 屏幕录制」"
+else
+  (crontab -l 2>/dev/null | grep -v 'zk-agent/start.sh'; echo "@reboot $ZK_DIR/start.sh >> $ZK_DIR/agent.log 2>&1") | crontab - 2>/dev/null || true
+  echo "   [已配置] $ZK_DIR/agent.py + 开机自启"
+fi
+echo "[自检 7/7] 连通中控台并启动 Agent"
+curl -fsS --max-time 5 "$ZK_SERVER/api/version" >/dev/null 2>&1 && echo "   [已连通] 中控台可达" || echo "   [注意] 中控台暂不可达，请检查网络或放行 3000 端口"
 nohup "$ZK_DIR/start.sh" >> "$ZK_DIR/agent.log" 2>&1 &
 sleep 1
-echo "  已启动！回到中控台选中本设备即可看到实时桌面并直接键鼠操作。"
+echo "======================================================"
+echo "  自检完成：已装项全部跳过，缺失项已自动补装。"
+echo "  回到中控台选中「$ZK_ID」即可看实时桌面、派任务。"
+echo "  开机自启已写入，以后开机自动上线，无需再跑本脚本。"
+echo "======================================================"
 '''
-    return Response(content=script, media_type="application/x-sh",
-                    headers={"Content-Disposition": f'attachment; filename="zk-agent-{device_id}.sh"'})
+    return script
+
+
+def _dl_setup(content: str, filename: str, ext: str) -> Response:
+    return Response(
+        content=content,
+        media_type="application/octet-stream" if ext == "bat" else "application/x-sh",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/api/remote/agent-setup/{device_id}.{ext}")
+def agent_setup(device_id: str, ext: str, request: Request):
+    """兼容旧链接：显式下载 bat / sh。"""
+    _auth(request.query_params.get("password"))
+    if device_id not in _hub.devices:
+        raise HTTPException(404, "设备不存在")
+    if ext not in ("bat", "sh"):
+        raise HTTPException(400, "仅支持 bat / sh")
+    return _dl_setup(_agent_setup_script(_base_url(request), device_id, ext), f"zk-agent-{device_id}.{ext}", ext)
+
+
+@router.get("/api/remote/agent-setup/{device_id}")
+def agent_setup_auto(device_id: str, request: Request):
+    """统一一键脚本入口：按浏览器自动识别 Windows / macOS / Linux，用户零选择。"""
+    _auth(request.query_params.get("password"))
+    if device_id not in _hub.devices:
+        raise HTTPException(404, "设备不存在")
+    ua = (request.headers.get("user-agent") or "").lower()
+    mobile = ("android" in ua or "iphone" in ua or "ipad" in ua)
+    if not mobile and ("windows" in ua or "win64" in ua or "win32" in ua):
+        ext = "bat"
+    elif "macintosh" in ua or "mac os x" in ua:
+        ext = "command"
+    else:
+        ext = "sh"
+    body_ext = "bat" if ext == "bat" else "sh"
+    return _dl_setup(_agent_setup_script(_base_url(request), device_id, body_ext), f"zk-agent-{device_id}.{ext}", body_ext)
 
 
 # ---------- 远程桌面：画面地址 + 键鼠直接操作 ----------

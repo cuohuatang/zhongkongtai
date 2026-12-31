@@ -8,7 +8,7 @@
 <link rel="icon" href="/static/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/logo.png">
 <meta name="theme-color" content="#4d6bfe">
-<link rel="stylesheet" href="/static/style.css?v=0.1.11">
+<link rel="stylesheet" href="/static/style.css?v=0.1.12">
 </head>
 <body>
 <header>
@@ -426,6 +426,7 @@
       <button class="off" onclick="powerAll('off')">全部关机</button>
       <button onclick="powerAll('reboot')">全部重启</button>
       <button onclick="refreshSnapshots()">↻ 刷新画面</button>
+      <button class="zk-go-add" onclick="zkGoAddDevice()" title="打开后台设置 → 设备与远控 → 添加设备">＋ 添加设备</button>
       <span class="batch-hint">点击设备卡片切换下方实时桌面 · 真画面由设备 Agent 自动上报，点击即可键鼠直控</span>
     </div>
     <div class="wallgrid" id="wallGrid"></div>
@@ -642,7 +643,7 @@
     <div class="hw-dialog-body" id="zkDialogBody"></div>
   </div>
 </div>
-<script src="/static/app.js?v=0.1.11"></script>
+<script src="/static/app.js?v=0.1.12"></script>
 <script src="/static/zk-agentation.js?v=0.0.12" data-zk-agentation-official></script>
 <script src="/static/zk-xui-bridge.js?v=0.0.12" data-zk-xui></script>
 </body>

@@ -278,11 +278,12 @@ function connect() {
   ws = new WebSocket(`${proto}://${host}/ws${q}`);
   const conn = document.getElementById('conn');
   const connText = document.getElementById('connText');
-  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); syncWatch(); loadHostBadge(); };
+  ws.onopen = () => { conn.classList.add('on'); connText.textContent = '实时连接'; loadExt(); xLoadPaneWidth(); syncWatch(); loadHostBadge(); zkSyncSettingsToAgent(); };
   ws.onclose = () => { conn.classList.remove('on'); connText.textContent = '已断开·重连中'; setTimeout(connect, 3000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
-    if (msg.type === 'snapshot') { state.devices = msg.devices; state.tasks = msg.tasks; if (xExt) applyLiveFlags(); }
+    if (msg.type === 'config_sync') { zkRefreshFromServer(); }
+    else if (msg.type === 'snapshot') { state.devices = msg.devices; state.tasks = msg.tasks; if (xExt) applyLiveFlags(); }
     else if (msg.type === 'device') {
       const i = state.devices.findIndex(d => d.id === msg.device.id);
       if (i >= 0) state.devices[i] = msg.device; else state.devices.push(msg.device);
@@ -1011,8 +1012,7 @@ function xRenderDeployStrip(d) {
   document.getElementById('xDeployMsg').textContent =
     `${d.name} 尚未接入真画面 Agent：在目标电脑运行一键脚本即可（自动配好中控地址与设备 ID）`;
   document.getElementById('xDeployBtns').innerHTML =
-    `<a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.bat${P()}">⬇ Win 一键脚本</a>
-     <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.sh${P()}">⬇ Linux 一键脚本</a>`;
+    `<a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}${P()}">⬇ 一键安装脚本（自动识别系统）</a>`;
 }
 
 function xRenderRemote() {
@@ -1320,10 +1320,9 @@ function renderExtSections() {
     return `<div class="deploy-card">
       <div><span class="pname">🖥 ${escapeHtml(d.name)}</span>
         <span class="${live ? 'st-live' : 'st-wait'}">${live ? '● 真画面已连接' : '○ 等待 Agent'}</span>
-        <div class="pdesc">${escapeHtml(d.id)} · ${escapeHtml(d.os)} · 下载后双击运行，自动连回本中控台</div></div>
+        <div class="pdesc">${escapeHtml(d.id)} · ${escapeHtml(d.os)} · 自动识别 Win / Mac / Linux，自检补装后连回本中控台</div></div>
       <div class="deploy-btns">
-        <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.bat${P()}">⬇ Win 一键脚本</a>
-        <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.sh${P()}">⬇ Linux 一键脚本</a>
+        <a href="/api/remote/agent-setup/${encodeURIComponent(d.id)}${P()}">⬇ 一键安装脚本（自动识别系统）</a>
         <button onclick="xSelectDev('${escapeAttr(d.id)}');closeSettings()">查看实时桌面</button>
       </div>
     </div>`;
@@ -1440,6 +1439,7 @@ async function saveSettings() {
     if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
     cfgCache = await (await fetch(`/api/config${P()}`)).json();
     renderSettings(); loadExt();
+    zkSyncSettingsToAgent();
   } catch (e) { msg.textContent = '保存失败：' + e; }
 }
 
@@ -1533,26 +1533,119 @@ function zkFleetAdvanced(on, anchorPg) {
   }
 }
 function zkFleetSelect(id) { zkFleetSel = id; zkRenderFleetB(); }
+async function zkFleetEngines() {
+  const el = document.getElementById('fbEngTags');
+  if (!el) return;
+  el.textContent = '检测中…';
+  try {
+    const r = await fetch('/api/computer-use/status' + P());
+    const d = await r.json();
+    const mine = (d.device_engines || {})[zkFleetSel];
+    const local = (d.engines || []).map(e => `${e.ready ? '✅' : '⚠️'} ${e.engine === 'playwright_mcp' ? '🌐 Playwright' : '🖱️ cua-driver'}`);
+    const devTxt = mine && mine.engines && mine.engines.length
+      ? `设备端已装：${mine.engines.join('、')}`
+      : '设备端未上报（Agent 上线并部署后显示）';
+    el.textContent = `${local.join('　') || '中控端未装'} · ${devTxt}`;
+  } catch (e) { el.textContent = '检测失败：' + e; }
+}
 function zkFleetDiag() { document.getElementById('fbDiag')?.classList.toggle('on'); }
 
-function zkFleetAddDevice() {
+function zkGoAddDevice() {
+  openSettings('fleet');
+  let n = 0;
+  const t = setInterval(() => {
+    if (document.querySelector('.zk-ad-add') || ++n > 30) {
+      clearInterval(t);
+      if (document.querySelector('.zk-ad-add')) zkFleetAddDevice();
+    }
+  }, 100);
+}
+/* 默认控制引擎两组预设：与连接方式同款清爽折叠 + 优缺点 + 适用场景 + ? 悬停步骤 */
+const ZK_ENGINE_PRESETS = [
+  { key: 'playwright_cua', rank: '推荐一', rcls: 'r1', tag: '默认',
+    title: '① Playwright 浏览器自动化 + cua-driver 桌面驱动',
+    compo: '🌐 Playwright（网页、表单、登录、抓取）＋ 🖱️ cua-driver（本机软件、窗口、文件）',
+    pro: '网页与桌面双引擎全覆盖，派任务按指令自动选；一键脚本上线后可一键部署，AI 自动干活闭环最完整、稳定性最好。',
+    con: '设备端需运行一键脚本 Agent，装 Python 等轻量依赖；无显示器的 Linux 机桌面驱动不可用。',
+    fit: '绝大多数 Windows / macOS / 有桌面的 Linux 工作机，想让 AI 在 2 号机自动操作浏览器与本机软件完成任务。',
+    help: '怎么操作：选此组保存设备 → 点「⬇ 一键安装脚本」在目标机双击，Agent 自动上线 → 到「设置中心 → 工具 · 操作引擎」一键部署 Playwright MCP 与 cua-driver → 派任务时按指令内容自动选引擎，无需手动切换。' },
+  { key: 'computer_use_chrome', rank: '备选', rcls: 'alt', tag: '可选',
+    title: '② Computer Use + Google Chrome',
+    compo: '👁️ Computer Use（截图视觉识别与点击）＋ 🌐 Google Chrome（浏览器载体）',
+    pro: '以截图视觉识别为主、接近真人操作，动态页面或复杂界面不依赖写选择器；Chrome 生态成熟，跨网页场景通用。',
+    con: '需装 Chrome 与 Computer Use 组件、配置支持视觉的模型；Token 消耗更大、速度偏慢，界面变化会影响稳定性；纯本地桌面软件覆盖不如 cua-driver。',
+    fit: '已安装 Google Chrome、需要视觉操作复杂动态网页，且接受更高模型调用成本的场景。',
+    help: '怎么操作：选此组保存设备 → 目标机安装 Google Chrome 并登录同一账号 → 「设置中心 → 工具 · 操作引擎」启用 Computer Use 并配置支持视觉的模型 → 派任务时以截图识别界面并点击执行。' },
+];
+let zkAdMode = 'add', zkAdId = '', zkAdEngine = 'playwright_cua';
+function zkEngineLabel(key) {
+  const p = ZK_ENGINE_PRESETS.find(x => x.key === key) || ZK_ENGINE_PRESETS[0];
+  return `${p.rank} · ${p.title.replace(/^[①②]\s*/, '')}`;
+}
+function zkToggleEngine(key) {
+  zkAdEngine = key;
+  document.querySelectorAll('#zkAdEnginePick .fb-conn-i').forEach(el => {
+    const on = el.getAttribute('data-eng') === key;
+    el.classList.toggle('open', on);
+    el.classList.toggle('on', on);
+    const ar = el.querySelector('.fb-conn-ar');
+    if (ar) ar.textContent = on ? '▾' : '▸';
+    const rd = el.querySelector('.zk-eng-radio');
+    if (rd) rd.classList.toggle('on', on);
+    const st = el.querySelector('.zk-eng-state');
+    if (st) st.textContent = on ? '已选' : '可选';
+  });
+}
+function zkEnginePickHtml(sel) {
+  return `<div class="fb-conn zk-eng-pick" id="zkAdEnginePick">
+    <div class="fb-conn-t">🧩 默认控制引擎 <span>单选 · 点开看优缺点与适用场景</span></div>
+    ${ZK_ENGINE_PRESETS.map(p => `<div class="fb-conn-i ${p.key === sel ? 'open on' : ''}" data-eng="${p.key}">
+      <div class="fb-conn-h" onclick="zkToggleEngine('${p.key}')">
+        <span class="zk-eng-radio ${p.key === sel ? 'on' : ''}"></span>
+        <span class="fb-rank ${p.rcls}">${p.rank}</span><b>${p.title}</b>
+        <span class="fb-help" tabindex="0" onclick="event.stopPropagation()">?<span class="fb-help-tip">${p.help}</span></span>
+        <span class="sp"></span><span class="fb-tag zk-eng-state">${p.key === sel ? '已选' : '可选'}</span><span class="fb-conn-ar">${p.key === sel ? '▾' : '▸'}</span>
+      </div>
+      <div class="fb-conn-body">
+        <p><b>组合：</b>${p.compo}</p>
+        <p><b>✅ 优点：</b>${p.pro}</p>
+        <p><b>⚠️ 缺点：</b>${p.con}</p>
+        <p><b>适用于：</b>${p.fit}</p>
+      </div>
+    </div>`).join('')}
+  </div>`;
+}
+function zkFleetAddDevice(mode, id) {
   document.getElementById('zkAdMask')?.remove();
+  zkAdMode = mode === 'edit' ? 'edit' : 'add';
+  zkAdId = zkAdMode === 'edit' ? String(id || zkFleetSel || '') : '';
+  const devs = (typeof state !== 'undefined' && state && state.devices) || [];
+  const d = zkAdMode === 'edit' ? devs.find(x => String(x.id) === zkAdId) : null;
+  if (zkAdMode === 'edit' && !d) return;
+  zkAdEngine = (d && d.engine_preset) || 'playwright_cua';
+  const opt = (v, label, cur) => `<option value="${v}"${cur === v ? ' selected' : ''}>${label}</option>`;
   const div = document.createElement('div');
   div.id = 'zkAdMask';
   div.className = 'zk-ad-mask';
   div.innerHTML = `<div class="zk-ad-dialog">
-    <div class="zk-ad-head"><b>＋ 增加设备</b><button onclick="zkFleetCloseAdd()">✕</button></div>
+    <div class="zk-ad-head"><b>${zkAdMode === 'edit' ? '✎ 修改设备' : '＋ 增加设备'}</b><button onclick="zkFleetCloseAdd()">✕</button></div>
     <div class="zk-ad-body">
-      <div class="zk-ad-line"><label>设备名称 *</label><input id="zkAdName" placeholder="例如：3号机-新电脑"></div>
-      <div class="zk-ad-line"><label>操作系统</label><select id="zkAdOs"><option value="win11">Windows 11</option><option value="win10">Windows 10</option><option value="ubuntu">Ubuntu / Linux</option><option value="macos">macOS</option></select></div>
-      <div class="zk-ad-line"><label>角色</label><select id="zkAdRole"><option value="worker">工作机</option><option value="controller">中控常开</option><option value="model">模型机</option></select></div>
-      <div class="zk-ad-line"><label>内网 IP</label><input id="zkAdIp" placeholder="可选，例如 192.168.1.33"></div>
-      <div class="zk-ad-line"><label>MAC 地址</label><input id="zkAdMac" placeholder="可选，用于开机卡唤醒"></div>
-      <div class="zk-ad-line"><label>Agent 端口</label><input id="zkAdPort" type="number" value="9100"></div>
-      <div class="zk-ad-line"><label>常开</label><label class="chk"><input type="checkbox" id="zkAdAlways"> 24 小时常开</label></div>
+      ${zkAdMode === 'edit' ? `<div class="zk-ad-line"><label>设备 ID</label><span class="zk-ad-id">${escapeHtml(d.id)}</span><span class="zk-ad-hint">唯一标识，不可修改</span></div>` : ''}
+      <div class="zk-ad-line"><label>设备名称 *</label><input id="zkAdName" placeholder="例如：3号机-新电脑" value="${escapeAttr(d ? (d.name || '') : '')}"></div>
+      <div class="zk-ad-line"><label>操作系统</label><select id="zkAdOs">
+        ${opt('win11','Windows 11', d ? d.os : 'win11')}${opt('win10','Windows 10', d ? d.os : '')}${opt('ubuntu','Ubuntu / Linux', d ? d.os : '')}${opt('macos','macOS', d ? d.os : '')}${opt('android','Android 手机', d ? d.os : '')}${opt('iphone','iPhone', d ? d.os : '')}
+      </select></div>
+      <div class="zk-ad-line"><label>角色</label><select id="zkAdRole">
+        ${opt('worker','工作机', d ? d.role : 'worker')}${opt('controller','中控常开', d ? d.role : '')}${opt('model','模型机', d ? d.role : '')}
+      </select></div>
+      <div class="zk-ad-line"><label>内网 IP</label><input id="zkAdIp" placeholder="可选，例如 192.168.1.33" value="${escapeAttr(d ? (d.ip || '') : '')}"></div>
+      <div class="zk-ad-line"><label>MAC 地址</label><input id="zkAdMac" placeholder="可选，用于开机卡唤醒" value="${escapeAttr(d ? (d.mac || '') : '')}"></div>
+      <div class="zk-ad-line"><label>Agent 端口</label><input id="zkAdPort" type="number" value="${escapeAttr(d ? (d.agent_port || 9100) : 9100)}"></div>
+      <div class="zk-ad-line"><label>常开</label><label class="chk"><input type="checkbox" id="zkAdAlways"${(d && d.always_on) ? ' checked' : ''}> 24 小时常开</label></div>
+      ${zkEnginePickHtml(zkAdEngine)}
       <div class="zk-ad-msg" id="zkAdMsg"></div>
     </div>
-    <div class="zk-ad-foot"><button onclick="zkFleetCloseAdd()">取消</button><button class="primary" onclick="zkFleetSaveDevice()">保存设备</button></div>
+    <div class="zk-ad-foot"><button onclick="zkFleetCloseAdd()">取消</button><button class="primary" onclick="zkFleetSaveDevice()">${zkAdMode === 'edit' ? '保存修改' : '保存设备'}</button></div>
   </div>`;
   document.body.appendChild(div);
   div.addEventListener('click', e => { if (e.target === div) zkFleetCloseAdd(); });
@@ -1568,12 +1661,15 @@ async function zkFleetSaveDevice() {
     mac: document.getElementById('zkAdMac')?.value.trim() || '',
     agent_port: Number(document.getElementById('zkAdPort')?.value || 9100),
     always_on: !!document.getElementById('zkAdAlways')?.checked,
+    engine_preset: zkAdEngine || 'playwright_cua',
   };
   const msg = document.getElementById('zkAdMsg');
   if (!body.name) { if (msg) msg.textContent = '请填写设备名称'; return; }
+  if (zkAdMode === 'edit') body.id = zkAdId;
   if (msg) msg.textContent = '保存中…';
   try {
-    const r = await fetch('/api/devices/add' + P(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const url = (zkAdMode === 'edit' ? '/api/devices/update' : '/api/devices/add') + P();
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json();
     if (!r.ok) { if (msg) msg.textContent = d.detail || '保存失败'; return; }
     const st = await (await fetch('/api/state' + P())).json();
@@ -1581,10 +1677,134 @@ async function zkFleetSaveDevice() {
     zkFleetSel = d.device.id;
     zkFleetCloseAdd();
     zkRenderFleetB();
+    zkSyncSettingsToAgent();
     try { markSetDirty(); } catch (_) {}
   } catch (e) { if (msg) msg.textContent = '保存失败：' + e; }
 }
 
+/* 双链下行：后台设置任一配置落盘后，把最新快照推送给右栏「章鱼小店」Agent */
+function zkSyncSettingsToAgent() {
+  const f = document.getElementById('dsbotFrame');
+  if (!f || !f.contentWindow) return;
+  const devs = (typeof state !== 'undefined' && state && state.devices) || [];
+  const engine_presets = {};
+  devs.forEach(d => { engine_presets[d.id] = d.engine_preset || 'playwright_cua'; });
+  try {
+    f.contentWindow.postMessage({
+      type: 'zk-settings-sync',
+      ts: Date.now(),
+      devices: devs.map(d => ({
+        id: d.id, name: d.name, os: d.os, role: d.role, ip: d.ip,
+        agent: d.agent, power: d.power, engine_preset: d.engine_preset || 'playwright_cua',
+      })),
+      engine_presets,
+      settings: {
+        theme: document.documentElement.getAttribute('data-theme') || '',
+        right_width: localStorage.getItem('zk_right_w') || '',
+      },
+    }, location.origin);
+  } catch (_) {}
+}
+async function zkRefreshFromServer() {
+  try {
+    const st = await (await fetch('/api/state' + P())).json();
+    if (typeof state !== 'undefined' && state) state.devices = st.devices || state.devices;
+    if (typeof setPage !== 'undefined' && setPage === 'fleet') zkRenderFleetB();
+    zkSyncSettingsToAgent();
+  } catch (_) {}
+}
+
+function zkConnBadge(kind, d) {
+  const links = (typeof cloudData !== 'undefined' && cloudData && cloudData.links) || [];
+  const rn = (typeof remoteNative !== 'undefined' && remoteNative) || {};
+  const has = mode => links.some(l => l.mode === mode);
+  let ok = false, txt = '未配置';
+  if (kind === 'agent') { ok = !!(d && (d.agent === 'online' || d.agent === 'busy')); txt = ok ? '已连接' : '未连接'; }
+  else if (kind === 'cross') { ok = !!((rn.crossdesk || {}).device_id); txt = ok ? '已填配对码' : '未配置'; }
+  else if (kind === 'rustdesk') { ok = !!((rn.rustdesk || {}).id); txt = ok ? '已配置' : '未配置'; }
+  else if (kind === 'ssh') ok = has('ssh');
+  else if (kind === 'direct') ok = has('direct');
+  else if (kind === 'tailscale') ok = has('tailscale');
+  else if (kind === 'relay') ok = has('relay');
+  else if (kind === 'mobile') { ok = true; txt = '扫码即用'; }
+  else if (kind === 'mobile_ctrl') { ok = !!((rn.crossdesk || {}).device_id || (rn.rustdesk || {}).id); txt = ok ? '已配置' : '未配置'; }
+  return `<span class="fb-tag ${ok ? 'ok' : 'off'}" data-zkconn="${kind}">${txt}</span>`;
+}
+function zkFleetConnRefresh() {
+  const devs = (typeof state !== 'undefined' && state && state.devices) || [];
+  const d = devs.find(x => x.id === zkFleetSel);
+  document.querySelectorAll('[data-zkconn]').forEach(el => {
+    const tmp = document.createElement('span');
+    tmp.innerHTML = zkConnBadge(el.getAttribute('data-zkconn'), d);
+    if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+  });
+}
+function zkToggleConn(k) {
+  const box = document.getElementById('fbDetail')?.querySelector('.fb-conn');
+  if (!box) return;
+  box.querySelectorAll('.fb-conn-i').forEach(el => {
+    const open = el.getAttribute('data-conn') === k && !el.classList.contains('open');
+    el.classList.toggle('open', open);
+    const ar = el.querySelector('.fb-conn-ar');
+    if (ar) ar.textContent = open ? '▾' : '▸';
+  });
+}
+function zkFleetConnHtml(d, isWin, isOn) {
+  const id = encodeURIComponent(d.id);
+  const dl = `<a class="mini primary" href="/api/remote/agent-setup/${id}${P()}">⬇ 一键安装脚本（自动识别 Win / Mac / Linux）</a>`;
+  const row = (key, rank, rcls, no, title, desc, badge, btns, help) =>
+    `<div class="fb-conn-i" data-conn="${key}">
+      <div class="fb-conn-h" onclick="zkToggleConn('${key}')" title="点开看详情">
+        <span class="fb-rank ${rcls}">${rank}</span><b>${no} ${title}</b>
+        <span class="fb-help" tabindex="0" onclick="event.stopPropagation()">?<span class="fb-help-tip">${help}</span></span>
+        <span class="sp"></span>${badge}<span class="fb-conn-ar">▸</span>
+      </div>
+      <div class="fb-conn-body"><p>${desc}</p><div class="fb-conn-b">${btns}</div></div>
+    </div>`;
+  return `<div class="fb-conn">
+    <div class="fb-conn-t">🔌 连接方式 <span>电脑 / 云端 / 手机 · 按推荐顺序排列 · 点开看详情</span></div>
+    <div class="fb-conn-g">A · 连这台电脑（设备端）</div>
+    ${row('agent','推荐一','r1','①','一键脚本 · Agent',
+      '适用：想让 AI 替你干活。双击后先自检已装/未装、缺啥自动补装，上线即有实时桌面、任务派发和控制引擎；只需目标机联网，代价是要装 Python 等轻量依赖。',
+      zkConnBadge('agent', d), dl,
+      '怎么操作：只点一个「⬇ 一键安装脚本」→ 拷到目标电脑双击 → 就完了。<br>下载时自动识别 Win / Mac / Linux 给对应脚本，运行后脚本再逐项自检已装/未装，缺 Python、依赖自动下载装好，写好开机自启并连回中控台，全程零选择、零填写。<br><b>推荐理由：</b>最傻瓜、功能最全（看桌面＋派任务＋AI 自动操作软件）；缺点是要装几个轻量依赖。')}
+    ${row('cross','推荐二','r2','②','CrossDesk 配对码',
+      '适用：只想人手动远程桌面、不想装 Python。在 2 号机装 CrossDesk，填 9 位设备 ID + 临时密码即可直控，最省事；代价是没有 AI 派任务和浏览器自动化引擎。',
+      zkConnBadge('cross', d), `<button class="mini" onclick="zkFleetAdvanced(true,'cross')">填配对码 ›</button>`,
+      '怎么操作：2 号机装好 CrossDesk，把它显示的 9 位设备 ID 和 6 位临时密码填进「填配对码」。<br>优点：不用装 Python，填两个数字就能远控，最省事。<br>缺点：只能人手动操作，没有 AI 派任务和浏览器自动化。')}
+    ${row('rustdesk','备选','alt','③','RustDesk 兜底',
+      '适用：CrossDesk 异常时人工接管。成熟稳定、保留原生凭据与导入导出；代价是同样只有远控，不带 Agent 自动干活能力。',
+      zkConnBadge('rustdesk', d), `<button class="mini" onclick="zkFleetAdvanced(true,'rustdesk')">原生配置 ›</button>`,
+      '怎么操作：2 号机装 RustDesk，把它的 ID / 临时密码填进「原生配置」。<br>优点：成熟稳定，支持自建中继和凭据导入导出，适合当备用。<br>缺点：同样只有远控，不带 Agent 自动干活能力。')}
+    <div class="fb-conn-g">B · 连云端 / 服务器（云端连接页）</div>
+    ${row('ssh','推荐三','r3','④','SSH 隧道',
+      '适用：运维、命令行操作和端口转发。支持密码 / 私钥 / ProxyJump / 端口转发，加密可靠；代价是需懂命令行，不提供图形化桌面直控。',
+      zkConnBadge('ssh', d), `<button class="mini" onclick="openSettings('cloud')">SSH 配置 ›</button>`,
+      '怎么操作：进「手机连接 → 云服务器连接」选 ④ SSH，填主机、端口 22、用户名，选密码或传私钥，点「测试连接」。<br>优点：运维命令行、传文件、端口转发最稳，加密可靠。<br>缺点：需要懂点命令，看不到图形化桌面；适合管服务器，不适合连 2 号机干活。')}
+    ${row('direct','备选','alt','⑤','直连 WSS',
+      '适用：服务器有公网 IP 或域名。填地址 + 口令 / Bearer Token / API Key 直接连，延迟最低；代价是需放行端口、会暴露公网。',
+      zkConnBadge('direct', d), `<button class="mini" onclick="openSettings('cloud')">去配置 ›</button>`,
+      '怎么操作：在云服务器连接里选 ① 直连，填域名或公网 IP，再填口令 / Bearer Token / API Key，测试通过即可设为当前。<br>优点：延迟最低、配置最快。<br>缺点：要放行端口并暴露公网，建议配合强口令或 API Key。')}
+    ${row('tailscale','备选','alt','⑥','Tailscale 私有专线',
+      '适用：异地设备组网且注重安全。100.x 加密内网、不暴露公网端口；代价是两端都要装 Tailscale 并登录同一账号。',
+      zkConnBadge('tailscale', d), `<button class="mini" onclick="openSettings('cloud')">去配置 ›</button>`,
+      '怎么操作：两端都装 Tailscale 登录同一账号，在云服务器连接里选 ② 并填 100.x 地址或 MagicDNS。<br>优点：加密私网，不暴露任何公网端口，异地最安全。<br>缺点：两端都要多装一个软件并登录。')}
+    ${row('relay','备选','alt','⑦','反向中继隧道',
+      '适用：云端或设备没有公网 IP。目标机主动长连接回来，不用开任何端口；代价是需先在云端跑一次中继脚本。',
+      zkConnBadge('relay', d), `<button class="mini" onclick="openSettings('cloud')">去配置 ›</button>`,
+      '怎么操作：云端无公网 IP 时，在云服务器连接里选 ③，复制生成的「中继命令」到云端跑一次，再填接入口令。<br>优点：不用公网 IP、不用开端口，主动连回来。<br>缺点：云端要多跑一个常驻脚本，依赖中控台在线。')}
+    <div class="fb-conn-g">C · 连手机（把手机当一台设备）</div>
+    ${row('mobile','备选','alt','⑧','章鱼应用 · 扫码连接',
+      '适用：把手机当作遥控端接入中控台。手机装「章鱼应用 APK」或扫「手机连接 → 扫码连接」的二维码，即可看设备、下指令；优点同 Wi-Fi 零配置；代价是手机本身不跑 PC 端 Agent。',
+      zkConnBadge('mobile', d), `<button class="mini" onclick="openSettings('qr')">扫码连接 ›</button>`,
+      '怎么操作：进「手机连接 → 扫码连接」，手机连同一 Wi-Fi 扫二维码直接打开控制台；或在下载中心装「章鱼应用 APK」登录同一账号。<br>优点：不用记 IP、不用装 Python，手机随时遥控家里电脑。<br>缺点：手机是控制端，不提供把手机屏幕当作 AI 自动操作的被控桌面。')}
+    ${row('mobile_ctrl','备选','alt','⑨','手机远控（CrossDesk / RustDesk 手机端）',
+      '适用：把手机本身当作一台被控设备纳入清单。手机装 CrossDesk 或 RustDesk App，将设备 ID + 临时密码填入远控并命名为「手机」；优点是手机也能进设备清单统一远控；代价是纯远控、无 AI 任务派发。',
+      zkConnBadge('mobile_ctrl', d), `<button class="mini" onclick="zkFleetAdvanced(true,'cross')">填手机配对码 ›</button>`,
+      '怎么操作：手机装 CrossDesk（或 RustDesk）App，记下它显示的设备 ID 与临时密码；在中控台点「＋ 增加设备」新建一台、系统选 Android / iPhone，再进「填配对码」填入。<br>优点：手机也成了一台可远程查看屏幕、操作触控的设备。<br>缺点：由远控软件提供手机被控能力，中控台不自带手机 Agent，因此不支持 AI 自动派任务。')}
+    <div class="fb-conn-cred">🔑 凭据状态：访问口令 <b>已配置</b> · API Key 鉴权头 <b>${(cloudData.links || []).some(l => l.api_key_configured) ? '已配置' : '未配置'}</b> · 开机卡 Token <b>${(typeof cfgCache !== 'undefined' && cfgCache && cfgCache.power_tokens && cfgCache.power_tokens[d.id]?.configured) ? '已配置' : '未配置'}</b> · 设备 Agent ID <b>已内嵌脚本</b>（仅显示状态，不显示明文）</div>
+  </div>`;
+}
 function zkRenderFleetB() {
   const devs = (typeof state !== 'undefined' && state && state.devices) ? state.devices : [];
   const list = document.getElementById('fbDevList'), det = document.getElementById('fbDetail');
@@ -1602,17 +1822,20 @@ function zkRenderFleetB() {
   const isOn = d => d.agent === 'online' || d.agent === 'busy' || d.power === 'on';
   const isLive = d => !!(live[d.id] || d.live || d.frame);
   list.innerHTML = devs.map(d => `<div class="fb-di ${d.id === zkFleetSel ? 'on' : ''}" onclick="zkFleetSelect('${escapeAttr(d.id)}')">
-    <span class="fb-dot ${isOn(d) ? '' : 'off'}"></span><span class="nm">${escapeHtml(d.name)}</span>
-    <div class="sm">${escapeHtml(d.id)} · ${escapeHtml(d.os || '')}</div></div>`).join('') +
+    <span class="fb-dot ${isOn(d) ? '' : 'off'}"></span>
+    <div class="fb-di-txt"><span class="nm">${escapeHtml(d.name)}</span>
+    <div class="sm">${escapeHtml(d.id)} · ${escapeHtml(d.os || '')}</div></div>
+    <button class="mini fb-edit" onclick="event.stopPropagation();zkFleetAddDevice('edit','${escapeAttr(d.id)}')">✎ 修改</button></div>`).join('') +
     '<button class="mini zk-ad-add" onclick="zkFleetAddDevice()">＋ 增加设备</button>';
   const d = devs.find(x => x.id === zkFleetSel) || devs[0];
   const tk = tokens[d.id] || { configured: false };
+  const dlOne = `<a class="mini primary" href="/api/remote/agent-setup/${encodeURIComponent(d.id)}${P()}">⬇ 一键安装脚本（自动识别系统）</a>`;
   det.innerHTML = `
     <div class="fb-hero">
       <div><b>${escapeHtml(d.name)}</b><div class="sm">${isOn(d) ? '设备已连接 · 可直控桌面' : '未连接 · 运行一键脚本即可自动上线'}</div></div>
       <div class="btns">
-        <a class="mini" href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.bat${P()}">⬇ Win 一键脚本</a>
-        <a class="mini" href="/api/remote/agent-setup/${encodeURIComponent(d.id)}.sh${P()}">⬇ Linux</a>
+        ${dlOne}
+        <button class="mini" onclick="zkFleetAddDevice('edit','${escapeAttr(d.id)}')">✎ 修改</button>
         <button class="mini" onclick="xSelectDev('${escapeAttr(d.id)}');closeSettings()">查看实时桌面</button>
       </div>
     </div>
@@ -1621,13 +1844,16 @@ function zkRenderFleetB() {
       <span class="fb-tag ${tk.configured ? 'ok' : 'off'}">${tk.configured ? '已配置' : '未配置'}</span>
       <button class="mini" onclick="saveSettings()">保存</button>
     </div>
-    <div class="fb-line"><label>远控方式</label>
-      <span class="fb-tag ${isLive(d) ? 'ok' : ''}">${isLive(d) ? '实时桌面 · 已连接' : '实时桌面 · 推荐'}</span>
-      <span class="sp"></span><button class="mini" onclick="zkFleetTab('service')">切换 ›</button>
-    </div>
+    ${zkFleetConnHtml(d, false, isOn)}
     <div class="fb-line"><label>连接测试</label>
       <span style="color:var(--fg3)">${isOn(d) ? '在线，可查状态与直控' : '等待设备 Agent 上报'}</span>
       <span class="sp"></span><button class="mini" onclick="power('${escapeAttr(d.id)}','status')">🔌 查连接状态</button>
+    </div>
+    <div class="fb-line"><label>控制引擎</label>
+      <span class="fb-tag ${(d.engine_preset || 'playwright_cua') === 'playwright_cua' ? 'ok' : ''}" id="fbEngPreset">${escapeHtml(zkEngineLabel(d.engine_preset || 'playwright_cua'))}</span>
+      <span class="fb-tag" id="fbEngTags">检测中…</span>
+      <span class="sp"></span><button class="mini" onclick="zkFleetEngines()">查部署状态</button>
+      <button class="mini" onclick="zkFleetAddDevice('edit','${escapeAttr(d.id)}');setTimeout(()=>document.getElementById('zkAdEnginePick')?.scrollIntoView({block:'center'}),80)">✎ 调整引擎</button>
     </div>
     <div class="fb-line"><label>更多</label>
       <span style="color:var(--fg3)">CrossDesk / RustDesk 原生凭据、导入导出、诊断</span>
@@ -1655,6 +1881,7 @@ function zkRenderFleetB() {
     <button class="mini" onclick="zkFleetDiag()">诊断详情 ›</button>`;
   const dg = document.getElementById('fbDiag');
   if (dg) dg.textContent = (document.getElementById('diagBox')?.innerText) || '诊断加载中…';
+  zkFleetEngines();
 }
 async function renderSetOverview() {
   const box = document.getElementById('ovBody');
@@ -1976,6 +2203,7 @@ function renderCloudLinks() {
     }).join('') || '<p class="cfg-tip">还没有配置云服务器连接。选择上方四种方式之一添加，后台自动探活与重连。</p>';
   }
   renderCloudIndicator();
+  try { zkFleetConnRefresh(); } catch (_) {}
 }
 function renderCloudIndicator() {
   const el = document.getElementById('cloudInd');
@@ -2139,6 +2367,7 @@ async function saveSettings() {
     if (pwd) { password = pwd; sessionStorage.setItem('zk_password', pwd); connect(); }
     cfgCache = await (await fetch(`/api/config${P()}`)).json();
     renderSettings(); loadExt();
+    zkSyncSettingsToAgent();
   } catch (e) { msg.textContent = '保存失败：' + e; }
 }
 
@@ -2181,6 +2410,7 @@ async function saveActiveModels(toast = true) {
       modelHub = { ...modelHub, ...(await r.json()) };
       renderModelSelects();
       renderProviderCards();
+      zkSyncSettingsToAgent();
       if (toast) xToast(`主模型 ${active || '—'} · 备用 ${fallback || '无'}`);
     }
   } catch (e) { if (toast) xToast('保存主备模型失败：' + e); }
@@ -2559,6 +2789,7 @@ async function loadRemoteNative() {
     renderNativeList(v);
     renderNativeLogs(v);
   }
+  try { zkFleetConnRefresh(); } catch (_) {}
 }
 function renderNativeList(vendor) {
   const box = document.getElementById(vendor === 'crossdesk' ? 'crossNativeList' : 'rustNativeList');
@@ -3638,8 +3869,14 @@ window.addEventListener('message', (ev) => {
     openSettings(ev.data.page || 'dsbot_hosts');
   } else if (ev.data.type === 'zk-switch-host') {
     zkSwitchHost(ev.data.role || 'chief');
+  } else if (ev.data.type === 'zk-settings-sync-request') {
+    // 右栏 iframe 刷新/加载后主动拉一次最新快照，保持双链对齐
+    zkSyncSettingsToAgent();
+  } else if (ev.data.type === 'zk-dispatch-result') {
+    // 上行链：右栏「章鱼小店」派单改配置后，主页面设置中心实时对齐
+    zkRefreshFromServer();
   }
-  // zk-dispatch-result 由后台静默记录，界面不露出英文角色或派单状态
+  // zk-settings-sync-ack 为同步回执，静默记录即可
 });
 
 loadHostBadge();

@@ -145,6 +145,15 @@ def auto_register_devices(instruction: str) -> list[dict[str, Any]]:
     devices.append(entry)
     DEVICE_CONFIG.parent.mkdir(parents=True, exist_ok=True)
     DEVICE_CONFIG.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    # 双链上行：右栏「章鱼小店」派单新增的设备立即热重载并广播回主页面设置中心
+    try:
+        from . import main as _main
+        from .config import load_devices_config
+        nd, na = load_devices_config()
+        _main.hub.reload_devices(nd, na)
+        _main._broadcast_config_sync("device", "add", entry["id"])
+    except Exception:
+        pass
     return [entry]
 
 

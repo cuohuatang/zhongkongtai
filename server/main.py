@@ -131,7 +131,7 @@ async def bot_watchdog_loop() -> None:
             pass
 
 
-app = FastAPI(title="章鱼中控台", version="0.1.11", lifespan=lifespan)
+app = FastAPI(title="章鱼中控台", version="0.1.12", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], allow_credentials=False)
 
@@ -476,16 +476,24 @@ def save_config(payload: dict, password: str | None = None):
     new_devices, new_api = load_devices_config()
     hub.reload_devices(new_devices, new_api)
     PASSWORD = os.environ.get("CONSOLE_PASSWORD", "zhongkongtai")
+    _broadcast_config_sync("config", "save")
     return result
 
 
-@app.post("/api/devices/add")
-def add_device(payload: dict, password: str | None = None):
-    """后台设置「＋ 增加设备」：追加写入 devices.yaml 并热重载，页面与桌面墙立即生效。"""
-    check_auth(password)
-    name = str(payload.get("name") or "").strip()
-    if not name or len(name) > 40:
-        raise HTTPException(400, "设备名称必填且不超过 40 字")
+def _broadcast_config_sync(scope: str, action: str, device_id: str | None = None) -> None:
+    """配置落盘并热重载后广播：主页面与右栏「章鱼小店」双链实时对齐。"""
+    import time
+    hub.broadcast_sync({
+        "type": "config_sync",
+        "scope": scope,
+        "action": action,
+        "device_id": device_id,
+        "ts": int(time.time() * 1000),
+    })
+
+
+def _read_devices_doc() -> tuple[dict, list]:
+    """读取 devices.yaml；空/缺失时继承 devices.example.yaml，避免覆盖既有设备。"""
     path = DEVICES_PATH
     example = path.parent / "devices.example.yaml"
     try:
@@ -497,8 +505,6 @@ def add_device(payload: dict, password: str | None = None):
             devs = []
     except Exception:
         doc, devs = {}, []
-    # 首次新增时，若 devices.yaml 不存在或为空，先从示例清单继承已有设备与开机卡配置，
-    # 避免「1号机-中控 / 2号机-干活」被新设备覆盖丢失。
     if not devs and example.exists():
         try:
             seed = yaml.safe_load(example.read_text(encoding="utf-8")) or {}
@@ -510,6 +516,20 @@ def add_device(payload: dict, password: str | None = None):
         except Exception:
             pass
     doc["devices"] = devs
+    return doc, devs
+
+
+ENGINE_PRESETS = ("playwright_cua", "computer_use_chrome")
+
+
+@app.post("/api/devices/add")
+def add_device(payload: dict, password: str | None = None):
+    """后台设置「＋ 增加设备」：追加写入 devices.yaml 并热重载，页面与桌面墙立即生效。"""
+    check_auth(password)
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 40:
+        raise HTTPException(400, "设备名称必填且不超过 40 字")
+    doc, devs = _read_devices_doc()
     existing = {str(d.get("id") or "") for d in devs if isinstance(d, dict)}
     existing_names = {str(d.get("name") or "") for d in devs if isinstance(d, dict)}
     if name in existing_names:
@@ -521,12 +541,16 @@ def add_device(payload: dict, password: str | None = None):
         agent_port = int(payload.get("agent_port") or 9100)
     except (TypeError, ValueError):
         agent_port = 9100
+    preset = str(payload.get("engine_preset") or "playwright_cua").strip()
+    if preset not in ENGINE_PRESETS:
+        preset = "playwright_cua"
     entry: dict = {
         "id": f"pc{n}",
         "name": name,
         "os": str(payload.get("os") or "win11").strip() or "win11",
         "role": str(payload.get("role") or "worker").strip() or "worker",
         "always_on": bool(payload.get("always_on")),
+        "engine_preset": preset,
         "token_env": f"POWER_TOKEN_{n}",
     }
     ip = str(payload.get("ip") or "").strip()
@@ -538,10 +562,58 @@ def add_device(payload: dict, password: str | None = None):
     if agent_port:
         entry["agent_port"] = agent_port
     devs.append(entry)
+    path = DEVICES_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
     new_devices, new_api = load_devices_config()
     hub.reload_devices(new_devices, new_api)
+    _broadcast_config_sync("device", "add", entry["id"])
+    return {"ok": True, "device": entry}
+
+
+@app.post("/api/devices/update")
+def update_device(payload: dict, password: str | None = None):
+    """后台设置「✎ 修改」：按设备 ID 原位更新 devices.yaml，不改 ID、不丢实时状态。"""
+    check_auth(password)
+    did = str(payload.get("id") or "").strip()
+    if not did:
+        raise HTTPException(400, "缺少设备 ID")
+    doc, devs = _read_devices_doc()
+    entry = next((d for d in devs if isinstance(d, dict) and str(d.get("id")) == did), None)
+    if entry is None:
+        raise HTTPException(404, "设备不存在")
+    name = str(payload.get("name") or entry.get("name") or "").strip()
+    if not name or len(name) > 40:
+        raise HTTPException(400, "设备名称必填且不超过 40 字")
+    if any(isinstance(d, dict) and str(d.get("id")) != did and str(d.get("name")) == name for d in devs):
+        raise HTTPException(400, "设备名称已存在")
+    entry["name"] = name
+    for key, default in (("os", "win11"), ("role", "worker")):
+        if key in payload:
+            entry[key] = str(payload.get(key) or default).strip() or default
+    if "always_on" in payload:
+        entry["always_on"] = bool(payload.get("always_on"))
+    if "engine_preset" in payload:
+        preset = str(payload.get("engine_preset") or "playwright_cua").strip()
+        entry["engine_preset"] = preset if preset in ENGINE_PRESETS else "playwright_cua"
+    for key in ("ip", "mac"):
+        if key in payload:
+            val = str(payload.get(key) or "").strip()
+            if val:
+                entry[key] = val
+            else:
+                entry.pop(key, None)
+    if "agent_port" in payload:
+        try:
+            entry["agent_port"] = int(payload.get("agent_port") or 9100)
+        except (TypeError, ValueError):
+            entry["agent_port"] = 9100
+    path = DEVICES_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    new_devices, new_api = load_devices_config()
+    hub.reload_devices(new_devices, new_api)
+    _broadcast_config_sync("device", "update", did)
     return {"ok": True, "device": entry}
 
 

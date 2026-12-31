@@ -1111,3 +1111,92 @@ html[data-theme="light"] .fb-diag{background:#fff;color:#1e2c52}
 .zk-ad-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:#f8faff}
 .zk-ad-foot button{border:1px solid #d6e0f5;background:#fff;color:#3356d8;border-radius:7px;padding:7px 16px;font:600 12px inherit;cursor:pointer}
 .zk-ad-foot button.primary{background:#3b62e8;border-color:#3b62e8;color:#fff}
+
+/* V0.1.11-r2：增加设备弹窗内的默认控制引擎说明 */
+.zk-ad-engines{margin-top:10px;padding:10px 12px;border:1px solid #d8e0f0;border-radius:8px;background:#f6f9ff}
+.zk-ad-engines>b{display:block;font-size:13px;color:#1f2d50;margin-bottom:6px}
+.zk-ad-eng{font-size:13px;color:#33415f;line-height:1.7}
+.zk-ad-engines p{margin:6px 0 0;font-size:12px;color:#6b7a9c;line-height:1.6}
+
+/* V0.1.11-r3：设备详情连接方式多选 */
+.fb-conn{margin:10px 0 2px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--panel2)}
+.fb-conn-t{padding:8px 11px;font-size:11.5px;font-weight:600;color:var(--tx);border-bottom:1px solid var(--line);background:var(--panel)}
+.fb-conn-t span{font-weight:400;color:var(--fg3);font-size:10.5px;margin-left:6px}
+.fb-conn-i{padding:9px 11px;border-bottom:1px solid var(--line)}
+.fb-conn-i:last-child{border-bottom:0}
+.fb-conn-i.on{background:#f4f8ff}
+.fb-conn-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--tx)}
+.fb-conn-i p{margin:4px 0 0;font-size:11px;line-height:1.55;color:var(--fg2)}
+.fb-conn-b{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+
+/* V0.1.11-r4：七种连接方式 + 推荐等级 */
+.fb-conn-g{padding:7px 11px 3px;font-size:10.5px;font-weight:600;color:var(--fg3);background:var(--panel)}
+.fb-rank{display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700;line-height:1.4;border:1px solid var(--line);color:var(--tx);background:var(--panel)}
+.fb-rank.r1{background:#e6f6ec;border-color:#9fd8b4;color:#1d6b3c}
+.fb-rank.r2{background:#eaf1ff;border-color:#a9c4f5;color:#27509c}
+.fb-rank.r3{background:#f5efff;border-color:#cbb6f2;color:#623b9e}
+.fb-rank.alt{background:var(--panel2);color:var(--fg3)}
+.fb-conn-cred{padding:9px 11px;border-top:1px solid var(--line);font-size:10.5px;line-height:1.6;color:var(--fg2);background:var(--panel2)}
+.fb-conn-cred b{color:var(--tx)}
+
+/* V0.1.11-r5：连接方式「?」悬停说明浮层 */
+.fb-conn{overflow:visible}
+.fb-conn-i:hover{position:relative;z-index:20}
+.fb-help{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:none;
+  margin-left:2px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);
+  color:var(--fg3);font-size:10px;font-weight:700;cursor:help;position:relative;line-height:1}
+.fb-help:hover,.fb-help:focus{color:var(--tx);border-color:var(--fg3);outline:none}
+.fb-help .fb-help-tip{display:none;position:absolute;left:0;top:21px;width:290px;z-index:99;
+  padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);
+  color:var(--fg2);font-size:11px;line-height:1.7;font-weight:400;white-space:normal;
+  box-shadow:0 8px 24px rgba(0,0,0,.14)}
+.fb-help .fb-help-tip b{color:var(--tx)}
+.fb-help:hover .fb-help-tip,.fb-help:focus .fb-help-tip{display:block}
+
+/* V0.1.11-r6：七种连接方式折叠（默认收起，点开看详情） */
+.fb-conn-i{padding:7px 11px}
+.fb-conn-h{cursor:pointer;user-select:none;min-height:22px}
+.fb-conn-h .sp{flex:1}
+.fb-conn-ar{font-size:11px;color:var(--fg3);width:12px;text-align:center;flex:none;margin-left:2px}
+.fb-conn-i.open{background:var(--panel)}
+.fb-conn-i.open .fb-conn-ar{color:var(--tx)}
+.fb-conn-body{display:none;margin-top:6px;padding:7px 0 3px;border-top:1px solid var(--line)}
+.fb-conn-i.open .fb-conn-body{display:block}
+
+/* V0.1.11-r7：群控栏「＋ 添加设备」直达后台设置 */
+.batchbar button.zk-go-add{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.batchbar button.zk-go-add:hover{background:var(--blue);color:#fff;filter:brightness(1.08)}
+
+/* ========== V0.1.11-r9：每台设备「✎ 修改」+ 控制引擎折叠单选（统一浅色行式风格） ========== */
+.fb-di{display:flex;align-items:center;gap:7px}
+.fb-di-txt{flex:1;min-width:0}
+.fb-di .fb-edit{padding:4px 7px;font-size:10.5px;border:1px solid var(--blue-line);
+  background:var(--panel2);color:var(--blue);flex:none}
+.fb-di .fb-edit:hover{background:var(--blue);border-color:var(--blue);color:#fff}
+.zk-ad-dialog{width:min(480px,94vw)}
+.zk-ad-id{flex:1;min-width:0;background:#f3f5fa;border:1px dashed #d6e0f5;border-radius:7px;
+  padding:7px 9px;font:600 12px inherit;color:#475782}
+.zk-ad-hint{font-size:10.5px;color:#7b8aa8;flex:none}
+.zk-eng-pick{margin:10px 0 4px;background:#fbfcff;border-color:#dce4f5}
+.zk-eng-pick .fb-conn-t{background:#f8faff;color:#1e2c52;font-weight:700;font-size:11.5px}
+.zk-eng-pick .fb-conn-i{padding:7px 10px}
+.zk-eng-pick .fb-conn-h{gap:6px;font-size:11.5px;flex-wrap:wrap}
+.zk-eng-pick .fb-conn-h b{font-weight:700;color:#1e2c52;flex:1;min-width:180px}
+.zk-eng-pick .fb-conn-body{background:#fff;border-top:1px solid #e7ecf7;margin-top:6px;padding:8px 10px 4px}
+.zk-eng-pick .fb-conn-body p{margin:0 0 6px;font-size:11px;line-height:1.6;color:#475782}
+.zk-eng-pick .fb-conn-body p b{color:#1e2c52}
+.zk-eng-pick .fb-help .fb-help-tip{left:auto;right:0;top:21px;width:290px;background:#fff;
+  color:#475782;border:1px solid #d6e0f5;box-shadow:0 8px 24px rgba(30,44,82,.14)}
+.zk-eng-pick .fb-help .fb-help-tip b{color:#1e2c52}
+.zk-eng-radio{width:13px;height:13px;border-radius:50%;border:1.5px solid #b9c6e4;
+  background:#fff;flex:none;display:inline-block;position:relative}
+.zk-eng-radio.on{border-color:#3b62e8}
+.zk-eng-radio.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:#3b62e8}
+.zk-eng-pick .fb-tag.zk-eng-state{background:#f0f2f7;color:#7b8aa8}
+.zk-eng-pick .fb-conn-i.on .fb-tag.zk-eng-state{background:#e6f6ec;color:#1d6b3c}
+html[data-theme="dark"] .zk-eng-pick{background:var(--panel2);border-color:var(--line)}
+html[data-theme="dark"] .zk-eng-pick .fb-conn-t{background:var(--panel);color:var(--tx)}
+html[data-theme="dark"] .zk-eng-pick .fb-conn-h b,
+html[data-theme="dark"] .zk-eng-pick .fb-conn-body p b{color:var(--tx)}
+html[data-theme="dark"] .zk-eng-pick .fb-conn-body p{color:var(--fg2)}
+html[data-theme="dark"] .zk-eng-pick .fb-conn-body{background:var(--panel)}
