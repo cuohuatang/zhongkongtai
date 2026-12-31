@@ -175,9 +175,18 @@ def get(role: str) -> RoleHost | None:
 
 
 async def start_all(data_dirs: dict[str, str] | None = None) -> list[dict]:
-    out = []
-    for role, host in pools().items():
-        out.append(await host.start(data_dir=(data_dirs or {}).get(role)))
+    # 三个角色 Host 并行启动：串行会让整体就绪耗时叠加到 135s 以上
+    roles = list(pools().items())
+    results = await asyncio.gather(
+        *[host.start(data_dir=(data_dirs or {}).get(role)) for role, host in roles],
+        return_exceptions=True,
+    )
+    out: list[dict] = []
+    for (role, _host), res in zip(roles, results):
+        if isinstance(res, BaseException):
+            out.append({"role": role, "ready": False, "error": str(res)})
+        else:
+            out.append(res)
     return out
 
 

@@ -97,23 +97,32 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(sweep_loop())
     watchdog = asyncio.create_task(bot_watchdog_loop())
     active_ws = workspaces.load()["active"]
-    dsbot_state = await dsbot_bridge.start(data_dir=workspaces.data_dir(active_ws, "chief"))
-    if not dsbot_state.get("ok"):
-        print("[dsbot] native bridge not ready:", dsbot_state.get("error"), flush=True)
-    # 方案 A：常驻角色 Host 池（ops/team/sandbox），不触碰原 chief 入口；按当前项目独立 DSH_HOME
-    try:
-        fleet_rows = await dsbot_fleet.start_all(
-            data_dirs={r: workspaces.data_dir(active_ws, r) for r in dsbot_fleet.pools()})
-        print("[dsbot-fleet] ready:", [(r["role"], r["ready"]) for r in fleet_rows],
-              "workspace:", active_ws, flush=True)
-    except Exception as e:
-        print("[dsbot-fleet] start failed:", e, flush=True)
+
+    async def _boot_dsbot_hosts() -> None:
+        """DS-Bot 原生 Host 在后台启动：Host 未就绪不再阻塞 Web 服务监听，
+        首页秒开；右栏 Host 就绪后自动接管（此前 Host 起不来会导致整个控制台打不开）。"""
+        try:
+            dsbot_state = await dsbot_bridge.start(data_dir=workspaces.data_dir(active_ws, "chief"))
+            if not dsbot_state.get("ok"):
+                print("[dsbot] native bridge not ready:", dsbot_state.get("error"), flush=True)
+        except Exception as e:
+            print("[dsbot] native bridge start failed:", e, flush=True)
+        try:
+            fleet_rows = await dsbot_fleet.start_all(
+                data_dirs={r: workspaces.data_dir(active_ws, r) for r in dsbot_fleet.pools()})
+            print("[dsbot-fleet] ready:", [(r["role"], r["ready"]) for r in fleet_rows],
+                  "workspace:", active_ws, flush=True)
+        except Exception as e:
+            print("[dsbot-fleet] start failed:", e, flush=True)
+
+    hosts_task = asyncio.create_task(_boot_dsbot_hosts())
     # 章鱼小店：后台幂等预置四个中文伙计 + 静默巡检，用户零配置
     steward = shop_steward.start_maintenance()
     yield
     task.cancel()
     watchdog.cancel()
     steward.cancel()
+    hosts_task.cancel()
     await dsbot_fleet.stop_all()
     await dsbot_bridge.stop()
 
